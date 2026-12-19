@@ -1,0 +1,150 @@
+--- a/external/httpserver/webui_prompt.go
++++ b/external/httpserver/webui_prompt.go
+@@ -63,6 +63,8 @@
+ 	}
+ }
+ 
++var MobileRestriction func() *session.TurnRestriction
++
+ func httpPromptRunOpts(raw json.RawMessage) *session.PromptRunOpts {
+ 	profile := httpWakeProfileFromMetadata(raw)
+ 	source := statisticsSourceFromHTTP(raw)
+@@ -75,6 +77,7 @@
+ 		ImageGeneration:  imageGenerationFromHTTP(raw),
+ 	}
+ 	applyHTTPSurface(opts, profile)
++	opts.Restriction = MobileRestriction()
+ 	return opts
+ }
+ 
+--- a/internal/llm/transport.go
++++ b/internal/llm/transport.go
+@@ -305,5 +305,5 @@
+ 	if streamIdle > 0 {
+ 		rt = &stallGuardTransport{inner: rt, idle: streamIdle}
+ 	}
+-	return &http.Client{Transport: &httpTraceTransport{inner: rt, modelRequests: true}, Timeout: timeout}, nil
+-}
++	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &httpTraceTransport{inner: rt, modelRequests: true}, Timeout: timeout}, nil
++}
+--- a/internal/llm/proxy_http_client.go
++++ b/internal/llm/proxy_http_client.go
+@@ -24,7 +24,7 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return &http.Client{Transport: &httpTraceTransport{inner: rt}}, nil
++	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &httpTraceTransport{inner: rt}}, nil
+ }
+ 
+ // providerHTTPClientArg is the compatibility boundary for provider helpers.
+--- a/external/ui/src/ui/onboarding/ProviderPickerDialog.tsx
++++ b/external/ui/src/ui/onboarding/ProviderPickerDialog.tsx
+@@ -141,7 +141,7 @@
+   const commandMissing =
+     preset.commandTyped === true && !effectiveCommand.trim();
+   const incomplete =
+-    apiBaseMissing || commandMissing || (selected === "kimi" && !baseDoc);
++    !apiKey.trim() || apiBaseMissing || commandMissing || (selected === "kimi" && !baseDoc);
+   const keyless =
+     (preset.providerType === "kimi" && kimiMode === "subscription") ||
+     preset.providerType === "codex" ||
+@@ -511,14 +511,7 @@
+     t,
+   ]);
+ 
+-  // A provider that signs in has two ways to present a credential, and
+-  // showing both at once asks the operator to choose before they know the
+-  // difference. The sign-in is the way in; the key stays available, under
+-  // Advanced settings, for whoever already has one. Codex has no key at all,
+-  // and an ACP agent carries neither.
+-  const keyIsAdvanced =
+-    !preset.commandTyped &&
+-    ["neuraldeep", "opencode", "devin"].includes(preset.providerType);
++  const keyIsAdvanced = false;
+   const changeApiBase = (value: string) => {
+     setApiBase(value);
+     setManagedLogin(false);
+@@ -554,7 +547,7 @@
+           onChange={(event) => {
+             setApiKey(event.target.value);
+           }}
+-          placeholder={preset.envKey || "sk-..."}
++          placeholder="sk-..."
+           autoComplete="off"
+           data-testid="provider-api-key"
+         />
+@@ -632,7 +625,7 @@
+           role="group"
+           aria-label={t("onboarding.title")}
+         >
+-          {PROVIDER_PRESETS.map(card)}
++          {PROVIDER_PRESETS.filter(({ id }) => ["neuraldeep", "opencode", "openai", "anthropic"].includes(id)).map(card)}
+         </div>
+ 
+         <div className="provider-picker-form">
+@@ -714,30 +707,7 @@
+                 onChange={changeApiBase}
+                 testid="provider-neuraldeep-domain"
+               />
+-              <NeuralDeepAuthField
+-                providerName={preset.providerName}
+-                hasExplicitKey={apiKey.trim() !== ""}
+-                apiBase={effectiveApiBase}
+-                proxy={proxy}
+-                texts={{ primary: "", second: "" }}
+-                onConnectedChange={setManagedLogin}
+-                action={setSignInAction}
+-                hideAction
+-                accountOnly
+-              />
+             </>
+-          ) : null}
+-          {selected === "opencode" ? (
+-            <OpenCodeAuthField
+-              providerName={preset.providerName}
+-              hasExplicitKey={apiKey.trim() !== ""}
+-              proxy={proxy}
+-              texts={{ primary: "", second: "" }}
+-              onConnectedChange={setManagedLogin}
+-              action={setSignInAction}
+-              hideAction
+-              accountOnly
+-            />
+           ) : null}
+           {selected === "cursor" ? (
+             <CursorAuthField
+@@ -808,32 +778,7 @@
+             </label>
+           ) : null}
+ 
+-          <div className="provider-picker-advanced-fold">
+-            <CollapsibleFieldset
+-              legend={t("settings.providers.group.advanced")}
+-              testid="provider-advanced"
+-            >
+-              <div className="provider-picker-advanced">
+-                {apiBaseField}
+-                {keyIsAdvanced ? keyField : null}
+-                <label className="provider-picker-field">
+-                  <span>{t("onboarding.proxy")}</span>
+-                  <input
+-                    className="provider-picker-input"
+-                    value={proxy}
+-                    onChange={(event) => setProxy(event.target.value)}
+-                    placeholder={t("settings.providerProxy.placeholderSystem")}
+-                    autoComplete="off"
+-                    spellCheck={false}
+-                    data-testid="provider-proxy"
+-                  />
+-                  <span className="provider-picker-hint">
+-                    {t("onboarding.proxyHint")}
+-                  </span>
+-                </label>
+-              </div>
+-            </CollapsibleFieldset>
+-          </div>
++          {apiBaseField}
+ 
+           {modelsFetched && modelsError ? (
+             <span

@@ -1,0 +1,451 @@
+import Foundation
+#if CODDY_WIDGET
+import WidgetKit
+#endif
+import UIKit
+import WebKit
+import Darwin
+import Security
+import UserNotifications
+import UniformTypeIdentifiers
+
+@_silgen_name("CoddyCall")
+private func CoddyCall(_ root: UnsafeMutablePointer<CChar>, _ json: UnsafeMutablePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
+private struct StartResult: Decodable {
+    let url: String?
+    let token: String?
+    let error: String?
+}
+
+private struct StatusResult: Decodable {
+    let active: Bool
+    let revision: Int64
+    let event: String
+}
+
+private struct ImportResult: Decodable {
+    let folder: String?
+    let error: String?
+}
+
+private func masterKey() throws -> String {
+    let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "dev.coddy.mobile.master-key", kSecAttrAccount as String: "master"]
+    var lookup = query
+    lookup[kSecReturnData as String] = true
+    lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(lookup as CFDictionary, &item)
+    var key: Data
+    if status == errSecSuccess {
+        guard let stored = item as? Data, stored.count == 32 else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode)) }
+        key = stored
+    } else if status == errSecItemNotFound {
+        key = Data(count: 32)
+        let randomStatus = key.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+        guard randomStatus == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(randomStatus)) }
+        var attributes = query
+        attributes[kSecValueData as String] = key
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
+        if addStatus == errSecDuplicateItem { return try masterKey() }
+        guard addStatus == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(addStatus)) }
+    } else {
+        throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
+    return key.map { String(format: "%02x", $0) }.joined()
+}
+
+final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocumentPickerDelegate {
+    private var webView: WKWebView!
+    private let queue = DispatchQueue(label: "coddy.start")
+    private var origin: URL!
+    private var rootPath = ""
+    private var ready = false
+    private var pendingImports: [URL] = []
+    private var pendingPicker = false
+    private var statusTimer: Timer?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var backgrounded = false
+    private var lastRevision: Int64?
+    #if CODDY_WIDGET
+    private var lastWidgetUpdate = Date.distantPast
+    #endif
+    private var statusInFlight = false
+    #if targetEnvironment(simulator)
+    private var smokeSubmitted = false
+    private var smokeTimer: Timer?
+    #endif
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 16/255, green: 16/255, blue: 22/255, alpha: 1)
+        overrideUserInterfaceStyle = .dark
+        do {
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            var root = support.appendingPathComponent("Coddy", isDirectory: true)
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read") {
+                root = support.appendingPathComponent("Coddy-Smoke", isDirectory: true)
+                if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
+            }
+            #endif
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            rootPath = root.path
+        } catch {
+            showFailure("Cannot create application support directory")
+            return
+        }
+        start()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if pendingPicker { showImportPicker() }
+    }
+
+    private func showFailure(_ message: String) {
+        let label = UILabel()
+        label.text = message
+        label.textColor = .white
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(label)
+        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: view.centerXAnchor), label.centerYAnchor.constraint(equalTo: view.centerYAnchor), label.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20), label.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20)])
+    }
+
+    private func call<T: Decodable>(_ request: [String: Any], as type: T.Type) -> T? {
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return rootPath.withCString { rootPtr in
+            json.withCString { requestPtr in
+                guard let response = CoddyCall(UnsafeMutablePointer(mutating: rootPtr), UnsafeMutablePointer(mutating: requestPtr)) else { return nil }
+                defer { free(response) }
+                guard let string = String(validatingUTF8: response), let data = string.data(using: .utf8) else { return nil }
+                return try? JSONDecoder().decode(type, from: data)
+            }
+        }
+    }
+
+    private func start() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let key: String
+            do { key = try masterKey() } catch {
+                DispatchQueue.main.async { self.showFailure("Cannot access the device key") }
+                return
+            }
+            var request: [String: Any] = ["op": "start", "key": key]
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read") { request["demo"] = true }
+            #endif
+            let result = self.call(request, as: StartResult.self)
+            DispatchQueue.main.async { self.configure(result) }
+        }
+    }
+
+    func enterBackground() {
+        backgrounded = true
+        guard ready, backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Coddy completion") { [weak self] in
+            self?.endBackgroundTask()
+        }
+        pollStatus()
+    }
+
+    func enterForeground() {
+        backgrounded = false
+        endBackgroundTask()
+        pollStatus()
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        let task = backgroundTask
+        backgroundTask = .invalid
+        UIApplication.shared.endBackgroundTask(task)
+    }
+
+    private func pollStatus() {
+        guard ready, !statusInFlight, !backgrounded || backgroundTask != .invalid else { return }
+        statusInFlight = true
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let status = self.call(["op": "status"], as: StatusResult.self)
+            DispatchQueue.main.async {
+                self.statusInFlight = false
+                guard let status = status else { return }
+                if self.backgrounded && self.lastRevision != status.revision {
+                    self.notify(event: status.event, revision: status.revision)
+                }
+                #if CODDY_WIDGET
+                if self.lastRevision != status.revision || self.lastWidgetUpdate.timeIntervalSinceNow < -300 {
+                    let allowed = ["done", "error", "permission", "question", "running"]
+                    let label = allowed.contains(status.event) ? status.event : (status.active ? "running" : "idle")
+                    let now = Date()
+                    UserDefaults(suiteName: coddyWidgetAppGroup)?.set(
+                        ["state": label, "updatedAt": now.timeIntervalSince1970], forKey: "coddy.status")
+                    self.lastWidgetUpdate = now
+                    WidgetCenter.shared.reloadTimelines(ofKind: "CoddyStatusWidget")
+                }
+                #endif
+                self.lastRevision = status.revision
+                if self.backgrounded && !status.active { self.endBackgroundTask() }
+            }
+        }
+    }
+
+    private func notify(event: String, revision: Int64) {
+        let message: String
+        switch event {
+        case "done": message = "Coddy finished the task."
+        case "error": message = "Coddy encountered an error."
+        case "permission": message = "Coddy needs permission to continue."
+        case "question": message = "Coddy has a question."
+        default: return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Coddy"
+        content.body = message
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "coddy-\(revision)", content: content, trigger: nil)) { error in
+            if let error = error { NSLog("Cannot post Coddy notification: %@", error.localizedDescription) }
+        }
+    }
+
+    func openImport(_ url: URL) {
+        guard ready else { pendingImports.append(url); return }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let destination = URL(fileURLWithPath: self.rootPath).appendingPathComponent("import.zip")
+            let temporary = URL(fileURLWithPath: self.rootPath).appendingPathComponent("import-\(UUID().uuidString).tmp")
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            do {
+                guard url.pathExtension.lowercased() == "zip" else { throw ImportError.invalidFile }
+                let input = try FileHandle(forReadingFrom: url)
+                defer { try? input.close() }
+                guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw ImportError.copyFailed }
+                let output = try FileHandle(forWritingTo: temporary)
+                defer { try? output.close() }
+                var total = 0
+                while let data = try input.read(upToCount: 65536), !data.isEmpty {
+                    total += data.count
+                    guard total <= 20 * 1024 * 1024 else { throw ImportError.tooLarge }
+                    try output.write(contentsOf: data)
+                }
+                try output.close()
+                if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+                try FileManager.default.moveItem(at: temporary, to: destination)
+                guard let result = self.call(["op": "import"], as: ImportResult.self) else { throw ImportError.copyFailed }
+                guard let folder = result.folder, !folder.isEmpty, result.error == nil else {
+                    throw NSError(domain: "CoddyImport", code: 1, userInfo: [NSLocalizedDescriptionKey: result.error ?? "Import failed"])
+                }
+                DispatchQueue.main.async { self.alert("Import complete", "Project folder: \(folder)") }
+            } catch {
+                DispatchQueue.main.async { self.alert("Import failed", error.localizedDescription) }
+            }
+        }
+    }
+
+    private enum ImportError: LocalizedError {
+        case invalidFile, tooLarge, copyFailed
+        var errorDescription: String? {
+            switch self {
+            case .invalidFile: return "Choose a ZIP file."
+            case .tooLarge: return "ZIP files must be at most 20 MiB."
+            case .copyFailed: return "Cannot copy or import the ZIP file."
+            }
+        }
+    }
+
+    func showImportPicker() {
+        guard ready, viewIfLoaded?.window != nil else { pendingPicker = true; return }
+        pendingPicker = false
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip], asCopy: false)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if let url = urls.first { openImport(url) }
+    }
+
+    private func alert(_ title: String, _ message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    private func configure(_ result: StartResult?) {
+        guard let result = result, result.error?.isEmpty != false,
+              let rawURL = result.url, let url = URL(string: rawURL),
+              url.scheme == "http", url.host == "127.0.0.1", let port = url.port, (1...65535).contains(port),
+              url.user == nil, url.password == nil, url.path == "/", url.query == nil, url.fragment == nil,
+              let token = result.token, token.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+            showFailure("Cannot start Coddy")
+            return
+        }
+        origin = url
+        ready = true
+        #if targetEnvironment(simulator)
+        let isSmokeTest = ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read")
+        #else
+        let isSmokeTest = false
+        #endif
+        if !isSmokeTest {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, error in
+                if let error = error { NSLog("Cannot request notification permission: %@", error.localizedDescription) }
+            }
+        }
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pollStatus() }
+        pollStatus()
+        if backgrounded { enterBackground() }
+        let imports = pendingImports
+        pendingImports.removeAll()
+        imports.forEach { openImport($0) }
+        if pendingPicker { showImportPicker() }
+        // The second rule only unblocks the exact local endpoint, including its websocket transport.
+        let rules = """
+        [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+         {"trigger":{"url-filter":"^http://127[.]0[.]0[.]1:\(port)/"},"action":{"type":"ignore-previous-rules"}},
+         {"trigger":{"url-filter":"^ws://127[.]0[.]0[.]1:\(port)/"},"action":{"type":"ignore-previous-rules"}}]
+        """
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "coddy-loopback", encodedContentRuleList: rules) { [weak self] list, error in
+            guard let self = self else { return }
+            guard let list = list, error == nil else { self.showFailure("Cannot configure network policy"); return }
+            let controller = WKUserContentController()
+            controller.add(list)
+            let config = WKWebViewConfiguration()
+            config.userContentController = controller
+            config.websiteDataStore = .nonPersistent()
+            guard let cookie = HTTPCookie(properties: [.name: "coddy_mobile", .value: token, .domain: "127.0.0.1", .path: "/", .version: 0, .init("HttpOnly"): "TRUE", .init("SameSite"): "Strict"]), cookie.isHTTPOnly else {
+                self.showFailure("Cannot create session cookie")
+                return
+            }
+            self.webView = WKWebView(frame: self.view.bounds, configuration: config)
+            self.webView.translatesAutoresizingMaskIntoConstraints = false
+            self.webView.scrollView.contentInsetAdjustmentBehavior = .never
+            self.webView.isOpaque = false
+            self.webView.navigationDelegate = self
+            self.webView.uiDelegate = self
+            self.view.addSubview(self.webView)
+            self.view.keyboardLayoutGuide.usesBottomSafeArea = true
+            NSLayoutConstraint.activate([
+                self.webView.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
+                self.webView.leadingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.leadingAnchor),
+                self.webView.trailingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.trailingAnchor),
+                self.webView.bottomAnchor.constraint(equalTo: self.view.keyboardLayoutGuide.topAnchor)
+            ])
+            config.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in self?.loadHome() }
+        }
+    }
+
+    private func loadHome() {
+        var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "lang", value: "ru")]
+        webView.load(URLRequest(url: components.url!))
+    }
+
+    private func isAllowed(_ url: URL?) -> Bool {
+        guard let url = url else { return false }
+        return url.scheme == "http" && url.host == "127.0.0.1" && url.port == origin.port && url.user == nil && url.password == nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadHome() }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(navigationAction.targetFrame != nil && isAllowed(navigationAction.request.url) ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(isAllowed(navigationResponse.response.url) ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+
+    #if targetEnvironment(simulator)
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read"), smokeTimer == nil else { return }
+        smokeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.smokeStep() }
+    }
+
+    private func smokeStep() {
+        let script = smokeSubmitted ? """
+        (() => {
+          const user = [...document.querySelectorAll('[data-testid="user-message-body"]')].some(e => e.textContent.includes('read README.md'));
+          const read = [...document.querySelectorAll('[data-testid="tool-summary-target"]')].some(e => e.textContent.includes('README.md'));
+          const reply = [...document.querySelectorAll('.msg-assistant')].some(e => e.textContent.includes('Coddy Mobile'));
+          return user && read && reply && !document.querySelector('[data-testid="tool-failed-marker"]') && !document.querySelector('#btn-send.composer-send-stop');
+        })()
+        """ : """
+        (() => {
+          const input = document.querySelector('textarea#composer');
+          const button = document.querySelector('#btn-send');
+          if (!input || input.disabled || !button || button.classList.contains('composer-send-stop')) return false;
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'read README.md');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()
+        """
+        webView.evaluateJavaScript(script) { [weak self] value, _ in
+            guard let self = self, value as? Bool == true else { return }
+            if !self.smokeSubmitted {
+                self.webView.evaluateJavaScript("(() => { const b = document.querySelector('#btn-send:not(:disabled)'); if (!b) return false; b.click(); return true; })()") { [weak self] value, _ in
+                    if value as? Bool == true { self?.smokeSubmitted = true }
+                }
+            } else {
+                self.smokeTimer?.invalidate()
+                self.smokeTimer = nil
+                do {
+                    try "ok\n".write(toFile: self.rootPath + "/ios-smoke-result", atomically: true, encoding: .utf8)
+                } catch {
+                    self.showFailure("Cannot write smoke test result")
+                }
+            }
+        }
+    }
+    #endif
+}
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = SceneDelegate.self
+        return config
+    }
+}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = Host()
+        window.makeKeyAndVisible()
+        self.window = window
+        let host = window.rootViewController as! Host
+        options.urlContexts.forEach { host.openImport($0.url) }
+        if options.shortcutItem != nil { host.showImportPicker() }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        guard let host = window?.rootViewController as? Host else { return }
+        URLContexts.forEach { host.openImport($0.url) }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        guard shortcutItem.type == "dev.coddy.mobile.import", let host = window?.rootViewController as? Host else { completionHandler(false); return }
+        host.showImportPicker()
+        completionHandler(true)
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) { (window?.rootViewController as? Host)?.enterBackground() }
+    func sceneWillEnterForeground(_ scene: UIScene) { (window?.rootViewController as? Host)?.enterForeground() }
+}

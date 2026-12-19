@@ -1,0 +1,87 @@
+# Build and test
+
+These instructions build the prototype from source. Run commands from the repository root unless a command changes directory. See the [Android host guide](../android/README.md) and [iOS host guide](../ios/README.md) for platform details.
+
+## Source and prerequisites
+
+Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `eabfb7b328d252804ff2b5fda357df74c52eccf8`. Staging exports that revision, applies `mobile.patch`, installs UI dependencies with `npm ci`, builds the upstream UI and copies `engine/` into the staged Go module. It does not modify the upstream checkout. Dependency downloads can require network access.
+
+```sh
+export CODDY_AGENT=/absolute/path/to/coddy-agent
+./build-core.sh test
+```
+
+The test target runs the mobile Go tests with the race detector and `http,ui` tags. Each default invocation stages a fresh copy under `build/source.*`. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
+
+## Android
+
+On Linux x86_64, install a Java runtime with compiler support, Android SDK platform 36, build tools and NDK r27d (`27.3.13750724`). The scripts do not install SDK components. Set `ANDROID_HOME` and build both supported native ABIs before packaging the host.
+
+```sh
+export ANDROID_HOME="$HOME/Android/Sdk"
+./build-core.sh android
+./android/build.sh
+```
+
+The core output is `build/android/{arm64-v8a,x86_64}/libcoddy.so`. The host defaults to API 26 minimum and API 36 target, with both ABIs. It builds without Gradle and prints the APK path, normally `/tmp/coddy-mobile-android-<project-hash>/coddy-debug.apk`. Install the debug-signed APK with `adb install -r <path-to-apk>`.
+
+The host build generates a debug keystore in its output directory. Android accepts `install -r` only when the installed and replacement packages have compatible signatures. Reuse the earlier `DEBUG_KEYSTORE`, or uninstall first and lose app data. Debug signing is for development, not release distribution.
+
+```sh
+SIGNING=unsigned OUT_DIR=/tmp/coddy-unsigned ./android/build.sh
+```
+
+This produces an aligned unsigned APK. Sign a copy with your own appropriate signing key before installing or distributing it. The host checks 16 KiB ELF load alignment, stores native libraries uncompressed and runs `zipalign -P 16`. `REQUIRE_16K=0` disables the alignment check for diagnostics, not a compatible release. The Android guide lists output, SDK, ABI and signing overrides; the core script uses `ANDROID_NDK_HOME`, while the host accepts `ANDROID_NDK_DIR`.
+
+### Android smoke test
+
+Use a disposable emulator with a fresh installation. The scripted demo does not contact a live model provider. A smoke build enables demo mode only for emulator fingerprints containing `sdk_gphone`, `generic` or `emulator`; it uses a separate `filesDir/smoke` root but shares the package, keystore key and widget preferences with normal builds.
+
+```sh
+SMOKE=1 OUT_DIR=/tmp/coddy-smoke ./android/build.sh
+adb -s emulator-5580 install -r /tmp/coddy-smoke/coddy-debug.apk
+adb -s emulator-5580 shell pm grant dev.coddy.mobile android.permission.POST_NOTIFICATIONS # API 33+
+python3 tests/android_smoke.py emulator-5580
+```
+
+Replace the serial with the selected emulator. Omit the permission grant below API 33. The test drives the real composer, checks a scripted README read, force-stops the app and checks the restored conversation. It writes screenshots to `build/smoke/`. Its accessibility labels and Russian UI text make it sensitive to UI changes. Uninstalling an existing package to resolve a signature mismatch removes its data.
+
+## iOS
+
+Use Apple Silicon macOS with Xcode and its command-line tools. The scripts target arm64 and iOS 17 or later. Build each core archive for the matching SDK, then its host.
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+./build-core.sh iphonesimulator
+./ios/build.sh iphonesimulator
+./build-core.sh iphoneos
+./ios/build.sh iphoneos
+```
+
+The core archives are `build/ios/iphonesimulator/libcoddy.a` and `build/ios/iphoneos/libcoddy.a`. The host outputs are `ios/build/iphonesimulator/Coddy.app` and `ios/build/iphoneos/Coddy.app`. The simulator app has an ad hoc signature and runs on a booted arm64 simulator. The device app is unsigned; a simulator binary cannot run on an iPhone.
+
+```sh
+xcrun simctl install booted ios/build/iphonesimulator/Coddy.app
+xcrun simctl launch booted dev.coddy.mobile
+```
+
+For a device, use an Apple Developer identity, matching App ID and device provisioning profile. If necessary change the bundle identifier in `ios/Info.plist` and rebuild. Embed the matching profile, extract its signing entitlements and sign the app with the matching identity, then install through Xcode or `xcrun devicectl`. Follow the [iOS host guide](../ios/README.md) for signing and simulator entitlement details.
+
+The optional widget requires an App Group and separate extension signing. Build with `CODDY_WIDGET_GROUP=group.dev.coddy.mobile ./ios/build.sh iphoneos`, register matching app and extension IDs and profiles, merge the generated group entitlements with each profile's signing entitlements, and sign the extension before the app. The default build omits the extension.
+
+For a split build, run `src=$(./stage.sh)` on Linux, copy that staged directory, `build-core.sh` and `ios/` to the Mac preserving their relative layout, and set `SOURCE` to the staged directory on the Mac. Re-stage after source changes.
+
+### iOS smoke test
+
+Build the simulator app first, boot a dedicated simulator and run:
+
+```sh
+cd ios
+./smoke.sh <booted-simulator-UUID>
+```
+
+The simulator-only test resets its isolated `Application Support/Coddy-Smoke` root, starts the scripted demo provider and submits `read README.md` through the PWA. It checks the message, tool target and response, waits up to 180 seconds and saves `ios/build/smoke/read.png` on success. PWA selector and response changes can break the test. Normal launches do not automate the UI; the test code is not compiled for devices.
+
+## Next steps
+
+Read [usage](usage.md) for setup, import and background behavior, and [architecture](architecture.md) for the trust boundaries. Smoke tests exercise the demo path, not live provider integration or device signing.

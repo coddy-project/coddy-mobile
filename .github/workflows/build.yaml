@@ -1,0 +1,178 @@
+name: Mobile build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      agent_sha:
+        description: Full commit SHA from the agent main branch
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      agent_sha:
+        description: Agent commit reachable from coddy-project/coddy-agent main (40 lowercase hex; omit for the stage.sh pin)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+          - platform: ios
+            runner: macos-15
+    env:
+      ANDROID_NDK_VERSION: '27.3.13750724'
+      ANDROID_BUILD_TOOLS_VERSION: '36.1.0'
+      ANDROID_PLATFORM: android-36
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - name: Checkout mobile
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # A reusable workflow inherits the caller's repository and SHA.
+          repository: coddy-project/coddy-mobile
+          ref: ${{ github.repository == 'coddy-project/coddy-mobile' && github.sha || 'main' }}
+          persist-credentials: false
+
+      - name: Validate and checkout agent revision
+        id: agent
+        env:
+          CODDY_AGENT_SHA: ${{ inputs.agent_sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          revision=$(./stage.sh --print-revision)
+          agent=$(mktemp -d "$RUNNER_TEMP/coddy-agent.XXXXXXXX")
+          git init --quiet "$agent"
+          git -C "$agent" remote add origin https://github.com/coddy-project/coddy-agent.git
+          git -C "$agent" -c credential.helper= -c http.followRedirects=false fetch \
+            --no-tags --no-recurse-submodules origin refs/heads/main:refs/remotes/origin/main
+          main=$(git -C "$agent" rev-parse --verify refs/remotes/origin/main)
+          if [[ $(git -C "$agent" cat-file -t "$revision" 2>/dev/null) != commit ]] ||
+             ! git -C "$agent" merge-base --is-ancestor "$revision" "$main"; then
+            echo 'Selected agent SHA must be a commit reachable from coddy-project/coddy-agent main' >&2
+            exit 1
+          fi
+          git -C "$agent" checkout --detach "$revision"
+          [[ $(git -C "$agent" rev-parse --verify HEAD) == "$revision" ]]
+          printf 'CODDY_AGENT=%s\nCODDY_AGENT_SHA=%s\n' "$agent" "$revision" >> "$GITHUB_ENV"
+          printf 'revision=%s\nmain=%s\ngo_mod=%s/go.mod\n' "$revision" "$main" "$agent" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: ${{ steps.agent.outputs.go_mod }}
+          cache: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '26'
+          package-manager-cache: false
+
+      - name: Stage agent and bundle its web UI
+        run: |
+          source_dir=$(./stage.sh)
+          printf 'SOURCE=%s\n' "$source_dir" >> "$GITHUB_ENV"
+
+      - name: Test mobile core with the race detector
+        if: matrix.platform == 'android'
+        run: ./build-core.sh test
+
+      - name: Install Android SDK packages
+        if: matrix.platform == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;$ANDROID_PLATFORM" \
+            "build-tools;$ANDROID_BUILD_TOOLS_VERSION" "ndk;$ANDROID_NDK_VERSION"
+
+      - name: Build unsigned Android APK
+        if: matrix.platform == 'android'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          export ANDROID_NDK_DIR="$ANDROID_NDK_HOME"
+          export BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+          export ANDROID_PLATFORM_DIR="$ANDROID_HOME/platforms/$ANDROID_PLATFORM"
+          ./build-core.sh android
+          SIGNING=unsigned OUT_DIR="$RUNNER_TEMP/apk" ./android/build.sh
+          mkdir -p build/ci
+          cp "$RUNNER_TEMP/apk/coddy-unsigned.apk" build/ci/
+          printf 'android_platform=%s\nandroid_build_tools=%s\nandroid_ndk=%s\n' \
+            "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS_VERSION" "$ANDROID_NDK_VERSION" > build/ci/provenance.txt
+
+      - name: Build unsigned iPhone apps and arm64 simulator archive
+        if: matrix.platform == 'ios'
+        run: |
+          [[ $(uname -m) == arm64 ]]
+          mkdir -p build/ci
+          device_app=ios/build/iphoneos/Coddy.app
+          remove_linker_signature() {
+            if codesign --display "$1" >/dev/null 2>&1; then
+              codesign --remove-signature "$1"
+            fi
+          }
+
+          ./build-core.sh iphoneos
+          ./ios/build.sh iphoneos
+          remove_linker_signature "$device_app/Coddy"
+          ditto -c -k --keepParent "$device_app" build/ci/coddy-iphoneos-unsigned.zip
+
+          CODDY_WIDGET_GROUP=group.dev.coddy.mobile ./ios/build.sh iphoneos
+          remove_linker_signature "$device_app/Coddy"
+          remove_linker_signature "$device_app/PlugIns/CoddyStatusWidget.appex/CoddyStatusWidget"
+          widget_package=$(mktemp -d "$RUNNER_TEMP/coddy-widget.XXXXXXXX")
+          ditto "$device_app" "$widget_package/Coddy.app"
+          ditto ios/build/iphoneos/entitlements "$widget_package/entitlements"
+          ditto -c -k "$widget_package" build/ci/coddy-iphoneos-widget-unsigned.zip
+
+          ./build-core.sh iphonesimulator
+          ./ios/build.sh iphonesimulator
+          simulator_package=$(mktemp -d "$RUNNER_TEMP/coddy-simulator.XXXXXXXX")
+          ditto ios/build/iphonesimulator/Coddy.app "$simulator_package/Coddy.app"
+          cp build/ios/iphonesimulator/libcoddy.{a,h} "$simulator_package/"
+          ditto -c -k "$simulator_package" build/ci/coddy-iphonesimulator-arm64.zip
+          xcodebuild -version > build/ci/provenance.txt
+
+      - name: Record source revisions and SHA-256 checksums
+        env:
+          AGENT_REVISION: ${{ steps.agent.outputs.revision }}
+          AGENT_MAIN: ${{ steps.agent.outputs.main }}
+          BUILD_PLATFORM: ${{ matrix.platform }}
+        run: |
+          {
+            printf 'mobile_repository=coddy-project/coddy-mobile\nmobile_sha=%s\n' "$(git rev-parse --verify HEAD)"
+            printf 'agent_repository=coddy-project/coddy-agent\nagent_sha=%s\nagent_main_at_fetch=%s\n' "$AGENT_REVISION" "$AGENT_MAIN"
+            printf 'event=%s\nplatform=%s\nrunner=%s/%s\nrun=%s/%s/actions/runs/%s\nrun_attempt=%s\n' \
+              "$GITHUB_EVENT_NAME" "$BUILD_PLATFORM" "$RUNNER_OS" "$RUNNER_ARCH" \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            go version
+            printf 'node=%s\nnpm=%s\n' "$(node --version)" "$(npm --version)"
+          } >> build/ci/provenance.txt
+          cd build/ci
+          files=(*)
+          shasum -a 256 "${files[@]}" > SHA256SUMS
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: coddy-mobile-${{ matrix.platform }}-${{ steps.agent.outputs.revision }}-attempt-${{ github.run_attempt }}
+          path: build/ci/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
