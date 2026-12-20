@@ -11,7 +11,7 @@ export CODDY_AGENT=/absolute/path/to/coddy-agent
 ./build-core.sh test
 ```
 
-The test target runs the mobile Go tests with the race detector and `http,ui` tags. Each default invocation stages a fresh copy under `build/source.*`. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
+The test target runs the mobile Go tests with the race detector and `http,ui,browser` tags. Each default invocation stages a fresh copy under `build/source.*`. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
 
 ## Android
 
