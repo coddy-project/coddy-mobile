@@ -38,18 +38,77 @@
  }
  
  // providerHTTPClientArg is the compatibility boundary for provider helpers.
+--- a/external/httpserver/server.go
++++ b/external/httpserver/server.go
+@@ -1850,7 +1850,13 @@
+ 		}
+ 
+ 		promptOpts := httpPromptRunOpts(body.Metadata)
+-		promptOpts.Restriction = restriction
++		// Extension policies may narrow the mobile toolset, never replace its workspace or approval rules.
++		if restriction != nil {
++			mobile := promptOpts.Restriction
++			mobile.AllowedTools = slices.DeleteFunc(mobile.AllowedTools, func(name string) bool {
++				return !restriction.Allows(name)
++			})
++		}
+ 		if promptOpts.ImageGeneration {
+ 			taken, err := s.mgr.PrepareImageGenerationPrompt(ctx, sid, promptBlocks, promptOpts)
+ 			if err != nil {
 --- a/external/ui/src/ui/onboarding/ProviderPickerDialog.tsx
 +++ b/external/ui/src/ui/onboarding/ProviderPickerDialog.tsx
-@@ -141,7 +141,7 @@
+@@ -2,17 +2,14 @@
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { useT } from "../i18n/I18nProvider";
+ import { errorMessage } from "../settings/apiError";
+-import { CollapsibleFieldset } from "../settings/SchemaForm";
+ import { CodexAuthField } from "../settings/CodexAuthField";
+ import { CursorAuthField } from "../settings/CursorAuthField";
+ import { NeuralDeepRegionField } from "../settings/NeuralDeepRegionField";
+-import { NeuralDeepAuthField } from "../settings/NeuralDeepAuthField";
+ import {
+   NeuralDeepCleanupNotice,
+   NeuralDeepCleanupScope,
+ } from "../settings/NeuralDeepAttemptCleanup";
+ import { KimiAuthField } from "../settings/KimiAuthField";
+-import { OpenCodeAuthField } from "../settings/OpenCodeAuthField";
+ import {
+   kimiSourceMatches,
+   providerModelSupportsText,
+@@ -25,7 +22,7 @@
+   OPENCODE_API_BASE_OPTIONS,
+   type ProviderPreset,
+ } from "./providerConfig";
+-import { useProviderCatalog } from "../extensions/useProviderCatalog";
++import { initialCatalog } from "../extensions/providerCatalog";
+ import {
+   ExtraField,
+   extraFields,
+@@ -76,8 +73,13 @@
+   onSkip: () => void;
+ }) {
+   const { t } = useT();
+-  const catalog = useProviderCatalog();
+-  const cards = useMemo(() => providerCards(catalog), [catalog]);
++  const catalog = initialCatalog;
++  const cards = useMemo(
++    () => providerCards(catalog).filter(({ id }) =>
++      ["neuraldeep", "opencode", "openai", "anthropic"].includes(id),
++    ),
++    [catalog],
++  );
+   const [selected, setSelected] = useState(cards[0]!.id);
+   const preset = cards.find((card) => card.id === selected) ?? cards[0]!;
+   // The selected card can leave the catalog under an open dialog - its
+@@ -185,6 +187,7 @@
    const commandMissing =
      preset.commandTyped === true && !effectiveCommand.trim();
    const incomplete =
--    apiBaseMissing || commandMissing || (selected === "kimi" && !baseDoc);
-+    !apiKey.trim() || apiBaseMissing || commandMissing || (selected === "kimi" && !baseDoc);
-   const keyless =
-     (preset.providerType === "kimi" && kimiMode === "subscription") ||
-     preset.providerType === "codex" ||
-@@ -511,14 +511,7 @@
++    !apiKey.trim() ||
+     apiBaseMissing ||
+     commandMissing ||
+     conflict ||
+@@ -607,14 +610,6 @@
      t,
    ]);
  
@@ -61,29 +120,30 @@
 -  const keyIsAdvanced =
 -    !preset.commandTyped &&
 -    ["neuraldeep", "opencode", "devin"].includes(preset.providerType);
-+  const keyIsAdvanced = false;
    const changeApiBase = (value: string) => {
      setApiBase(value);
      setManagedLogin(false);
-@@ -554,7 +547,7 @@
-           onChange={(event) => {
-             setApiKey(event.target.value);
-           }}
--          placeholder={preset.envKey || "sk-..."}
-+          placeholder="sk-..."
-           autoComplete="off"
-           data-testid="provider-api-key"
-         />
-@@ -632,7 +625,7 @@
-           role="group"
-           aria-label={t("onboarding.title")}
-         >
--          {PROVIDER_PRESETS.map(card)}
-+          {PROVIDER_PRESETS.filter(({ id }) => ["neuraldeep", "opencode", "openai", "anthropic"].includes(id)).map(card)}
-         </div>
+@@ -653,9 +648,7 @@
+             onChange={(event) => {
+               setApiKey(event.target.value);
+             }}
+-            placeholder={
+-              fields.apiKey?.placeholder ?? preset.envKey ?? "sk-..."
+-            }
++            placeholder="sk-..."
+             autoComplete="off"
+             data-testid="provider-api-key"
+           />
+@@ -817,7 +810,7 @@
+               hideAction
+               accountOnly
+             />
+-          ) : keyIsAdvanced ? null : (
++          ) : (
+             keyField
+           )}
  
-         <div className="provider-picker-form">
-@@ -714,30 +707,7 @@
+@@ -829,30 +822,7 @@
                  onChange={changeApiBase}
                  testid="provider-neuraldeep-domain"
                />
@@ -114,36 +174,47 @@
            ) : null}
            {selected === "cursor" ? (
              <CursorAuthField
-@@ -808,32 +778,7 @@
-             </label>
-           ) : null}
- 
--          <div className="provider-picker-advanced-fold">
--            <CollapsibleFieldset
--              legend={t("settings.providers.group.advanced")}
--              testid="provider-advanced"
--            >
--              <div className="provider-picker-advanced">
--                {apiBaseField}
--                {keyIsAdvanced ? keyField : null}
--                <label className="provider-picker-field">
--                  <span>{t("onboarding.proxy")}</span>
--                  <input
--                    className="provider-picker-input"
--                    value={proxy}
--                    onChange={(event) => setProxy(event.target.value)}
--                    placeholder={t("settings.providerProxy.placeholderSystem")}
--                    autoComplete="off"
--                    spellCheck={false}
--                    data-testid="provider-proxy"
--                  />
--                  <span className="provider-picker-hint">
--                    {t("onboarding.proxyHint")}
--                  </span>
--                </label>
--              </div>
--            </CollapsibleFieldset>
--          </div>
+@@ -949,43 +919,7 @@
+               }
+             />
+           ))}
+-          {(!fields.proxy?.hidden ||
+-            apiBaseField ||
+-            (keyIsAdvanced && keyField)) && (
+-            <div className="provider-picker-advanced-fold">
+-              <CollapsibleFieldset
+-                legend={t("settings.providers.group.advanced")}
+-                testid="provider-advanced"
+-              >
+-                <div className="provider-picker-advanced">
+-                  {apiBaseField}
+-                  {keyIsAdvanced ? keyField : null}
+-                  {!fields.proxy?.hidden && (
+-                    <label className="provider-picker-field">
+-                      <span>
+-                        {fields.proxy?.label ?? t("onboarding.proxy")}
+-                      </span>
+-                      <input
+-                        className="provider-picker-input"
+-                        value={proxy}
+-                        onChange={(event) => setProxy(event.target.value)}
+-                        placeholder={
+-                          fields.proxy?.placeholder ??
+-                          t("settings.providerProxy.placeholderSystem")
+-                        }
+-                        autoComplete="off"
+-                        spellCheck={false}
+-                        data-testid="provider-proxy"
+-                      />
+-                      <span className="provider-picker-hint">
+-                        {t("onboarding.proxyHint")}
+-                      </span>
+-                    </label>
+-                  )}
+-                </div>
+-              </CollapsibleFieldset>
+-            </div>
+-          )}
 +          {apiBaseField}
  
            {modelsFetched && modelsError ? (
