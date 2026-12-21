@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=${CODDY_AGENT_SHA:-eabfb7b328d252804ff2b5fda357df74c52eccf8}
+revision=${CODDY_AGENT_SHA:-8f7f09c4746d8e47af8e3720df80d5cd59b1a877}
 if [[ ! $revision =~ ^[0123456789abcdef]{40}$ ]]; then
     echo 'CODDY_AGENT_SHA must be a full lowercase 40-hex commit SHA' >&2
     exit 2
@@ -24,9 +24,11 @@ stage=$(mktemp -d build/source.XXXXXXXX)
 git -C "$agent" archive "$revision" go.mod go.sum internal external sdk docs | tar -xf - -C "$stage" --exclude='docs/assets/*'
 git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-logo-mark-flat-alert.svg,favicon-32.png,favicon.ico,apple-touch-icon.png} | tar -xf - -C "$stage"
 (cd "$stage" && patch -p1 -F0 -f >&2) < mobile.patch
+cp tests/mobilePicker.test.tsx "$stage/external/ui/src/ui/onboarding/"
 (
     cd "$stage/external/ui"
     npm ci --no-fund --no-audit
+    npm test -- src/ui/onboarding/mobilePicker.test.tsx
     npm run build:go
     rm -rf node_modules dist
 ) >&2
