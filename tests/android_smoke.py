@@ -50,24 +50,26 @@ def tap(bounds):
     adb('shell', 'input', 'tap', str((x1+x2)//2), str((y1+y2)//2))
 
 
+config = adb('shell', 'am', 'get-config').decode().splitlines()[0]
+russian = re.search(r'(?:^|[- ])ru(?:-|$)', config) is not None
 launch()
 field = wait_for('composer', field=True)
 screenshot('home')
 tap(field)
 time.sleep(1)
 adb('shell', 'input', 'text', 'read%sREADME.md')
-tap(wait_for('Отправить'))
+tap(wait_for('Отправить' if russian else 'Send'))
 wait_for('без доступа к сети')
 screenshot('read')
 adb('shell', 'am', 'force-stop', package)
 launch()
-tap(wait_for('История'))
+tap(wait_for('История' if russian else 'History'))
 tap(wait_for('read README.md'))
 # The current session may already be selected behind the History sheet.
 time.sleep(1)
 xml = adb('exec-out', 'uiautomator', 'dump', '/dev/tty')
-if 'Заголовки, теги'.encode() in xml:
-    tap(wait_for('Закрыть'))
+if ('Заголовки, теги' if russian else 'Titles, tags').encode() in xml:
+    tap(wait_for('Закрыть' if russian else 'Close'))
 time.sleep(1)
 wait_for('без доступа к сети')
 screenshot('reopened')

@@ -47,7 +47,7 @@ ANDROID_HOME="$HOME/Android/Sdk" \
 
 ## Runtime contract
 
-On a background worker the host calls `CoddyNative.call` once with the private `filesDir` path and UTF-8 `{"op":"start","key":"<64 lowercase hex>"}`. It validates the returned loopback URL and token, installs a host-only, HttpOnly, SameSite=Strict `coddy_mobile` cookie, then opens the local URL with `?lang=ru`. No HTML is packaged and no JavaScript interface is exposed. Startup and main-page errors are shown in the app without exposing the token.
+On a background worker the host calls `CoddyNative.call` once with the private `filesDir` path and UTF-8 `{"op":"start","key":"<64 lowercase hex>"}`. It validates the returned loopback URL and token, installs a host-only, HttpOnly, SameSite=Strict `coddy_mobile` cookie, then opens the local URL with `?lang=ru` for Russian as the primary device language or `?lang=en` otherwise. No HTML is packaged and no JavaScript interface is exposed. Startup and main-page errors are shown in the app without exposing the token.
 
 JavaScript and DOM storage are enabled for the PWA. File and content access, downloads, WebView file choosers, geolocation, permission requests, additional windows, third-party cookies, and WebView debugging are disabled. The network security configuration permits cleartext only for `127.0.0.1`. Navigation, WebView resource requests, and service worker requests are filtered to the returned HTTP origin and port.
 
@@ -81,7 +81,7 @@ On touch devices, long-press the web page and select **Import project ZIP** to o
 
 ### Desktop and Chromebook
 
-The manifest makes touch and emulated touch optional. The activity keeps its WebView across window size and keyboard changes. On PC, desk-mode and non-touch devices the native import bar stays visible. With an exposed hardware keyboard it also appears in multi-window mode or at a width of 960 dp or more. Click **Импорт ZIP** or press **Ctrl+O** to open the picker. A drop onto the bar accepts one ZIP content URI, releases the temporary grant after import, and uses the same size limit and validation as the picker. No filesystem access is granted to the WebView.
+The manifest makes touch and emulated touch optional. The activity keeps its WebView across window size and keyboard changes. On PC, desk-mode and non-touch devices the native import bar stays visible. With an exposed hardware keyboard it also appears in multi-window mode or at a width of 960 dp or more. Click **Import ZIP** or press **Ctrl+O** to open the picker. A drop onto the bar accepts one ZIP content URI, releases the temporary grant after import, and uses the same size limit and validation as the picker. No filesystem access is granted to the WebView.
 
 To check keyboard and mouse import, install the smoke APK on a fresh Android 14 desktop emulator with a hardware keyboard and a DocumentsUI picker. Grant notification permission first, then run `python3 tests/android_desktop.py emulator-5576` from the repository root with the emulator's serial. The test enters a draft, opens the picker with Ctrl+O and the mouse, and checks the draft after each cancellation.
 

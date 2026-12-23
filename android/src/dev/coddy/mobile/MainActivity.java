@@ -188,7 +188,7 @@ public final class MainActivity extends Activity {
                         container.addView(webView, new LinearLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
                         updateInputMode(getResources().getConfiguration());
-                        webView.loadUrl(url + "?lang=ru");
+                        webView.loadUrl(url + (useRussian() ? "?lang=ru" : "?lang=en"));
                     }
                 });
     }
@@ -214,17 +214,21 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private boolean useRussian() {
+        return "ru".equals(getResources().getConfiguration().getLocales().get(0).getLanguage());
+    }
+
     private LinearLayout createImportBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         Button open = new Button(this, null, android.R.attr.borderlessButtonStyle);
         open.setAllCaps(false);
         open.setTextColor(Color.rgb(255, 186, 131));
-        open.setText("Импорт ZIP    Ctrl+O");
+        open.setText(useRussian() ? "Импорт ZIP    Ctrl+O" : "Import ZIP    Ctrl+O");
         open.setOnClickListener(v -> pickZip());
         bar.addView(open);
         TextView hint = new TextView(this);
-        hint.setText("Перетащите ZIP на эту панель");
+        hint.setText(useRussian() ? "Перетащите ZIP на эту панель" : "Drop a ZIP file here");
         hint.setSingleLine();
         hint.setTextColor(Color.rgb(187, 188, 214));
         bar.addView(hint);
@@ -247,7 +251,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(picker, IMPORT_REQUEST);
         } catch (ActivityNotFoundException e) {
-            importMessage("Нет приложения для выбора файлов");
+            importMessage(useRussian() ? "Нет приложения для выбора файлов" : "No file picker available.");
         }
     }
 
@@ -268,12 +272,13 @@ public final class MainActivity extends Activity {
                 ClipData clip = event.getClipData();
                 Uri uri = clip != null && clip.getItemCount() == 1 ? clip.getItemAt(0).getUri() : null;
                 if (uri == null || !"content".equals(uri.getScheme())) {
-                    importMessage("Перетащите один ZIP-архив");
+                    importMessage(useRussian() ? "Перетащите один ZIP-архив" : "Drop one ZIP file at a time.");
                     return false;
                 }
                 DragAndDropPermissions grant = requestDragAndDropPermissions(event);
                 if (grant == null) {
-                    importMessage("Нет доступа к архиву. Выберите его через Ctrl+O.");
+                    importMessage(useRussian() ? "Нет доступа к архиву. Выберите его через Ctrl+O."
+                            : "Cannot read the archive. Select it with Ctrl+O.");
                     return false;
                 }
                 importZip(uri, grant);
