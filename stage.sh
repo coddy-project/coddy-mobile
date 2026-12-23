@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=${CODDY_AGENT_SHA:-6dacf1780d2b2327636e5f21743e9374fc64db3c}
+revision=${CODDY_AGENT_SHA:-5ad4c7c7706b03d0acc855cbd2bbc075d9998071}
 if [[ ! $revision =~ ^[0123456789abcdef]{40}$ ]]; then
     echo 'CODDY_AGENT_SHA must be a full lowercase 40-hex commit SHA' >&2
     exit 2
@@ -28,6 +28,9 @@ git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-
 for feature in messages/ResponseReport settings/PrivacyPolicyLink; do
     test -f "$stage/external/ui/src/ui/$feature.tsx" || { echo "Missing $feature in agent revision $revision" >&2; exit 1; }
 done
+grep -Fq '/coddy/mobile/open-report' "$stage/external/ui/src/ui/messages/ResponseReport.tsx" || {
+    echo "Missing native GitHub report link in agent revision $revision" >&2; exit 1;
+}
 cp mobile-llm/consent.go "$stage/internal/llm/mobile_consent.go"
 cp mobile-ui/* "$stage/external/ui/src/"
 cp tests/mobilePicker.test.tsx "$stage/external/ui/src/ui/onboarding/"

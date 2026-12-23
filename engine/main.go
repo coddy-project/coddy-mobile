@@ -212,7 +212,6 @@ func startWithProvider(root string, key []byte, demo bool, factory func(llm.Prov
 	mux.HandleFunc("GET /coddy/config/schema", func(w http.ResponseWriter, r *http.Request) { writeSettingsJSON(w, 200, mobileSettingsSchema()) })
 	mux.HandleFunc("GET /coddy/mobile/consent", consent.serve)
 	mux.HandleFunc("PUT /coddy/mobile/consent", consent.serve)
-	mux.HandleFunc("POST /coddy/mobile/response-reports", reportHandler(nil))
 	mux.Handle("POST /coddy/providers/models", consent.guard(settings.catalog(api.Handler())))
 	mux.Handle("POST /v1/responses", consent.guard(api.Handler()))
 	mux.Handle("GET /coddy/sessions/{id}/prompt-suggestion", consent.guard(api.Handler()))
@@ -275,7 +274,7 @@ func mobileHandler(addr, token, project string, next http.Handler) http.Handler 
 		next.ServeHTTP(w, r)
 	})
 	for _, pattern := range []string{
-		"GET /coddy/mobile/consent", "PUT /coddy/mobile/consent", "POST /coddy/mobile/response-reports",
+		"GET /coddy/mobile/consent", "PUT /coddy/mobile/consent",
 		"GET /v1/models",
 		"GET /v1/models/{model...}",
 		"POST /v1/responses",

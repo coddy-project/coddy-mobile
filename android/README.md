@@ -51,6 +51,8 @@ On a background worker the host calls `CoddyNative.call` once with the private `
 
 JavaScript and DOM storage are enabled for the PWA. File and content access, downloads, WebView file choosers, geolocation, permission requests, additional windows, third-party cookies, and WebView debugging are disabled. The network security configuration permits cleartext only for `127.0.0.1`. Navigation, WebView resource requests, and service worker requests are filtered to the returned HTTP origin and port.
 
+The chat intercepts a user tap on the exact local report link. A non-exported activity opens a fixed GitHub Issues URL in another WebView. GitHub sign-in is required to post a public issue. The WebView allows HTTPS navigation to `github.com` and loads GitHub assets and avatars. It cannot pick files, download attachments or open new windows. On Android 9 and later this activity uses a separate process and WebView data directory and requests cookie and web storage cleanup on open and close. On Android 8 the views share a process and storage; GitHub cookies may persist. Coddy does not inspect the login form or prefill the issue.
+
 **Security limitation:** Android WebView request interception does not cover every network mechanism or subsequent redirect hop. The filters and Android's host-level cleartext policy do not enforce complete exact-origin isolation, including against WebSocket traffic or redirects. Do not rely on this wrapper to prevent external network leakage without additional independently enforced network isolation.
 
 On Android API 30 and newer the host applies combined `systemBars`, `displayCutout`, and `ime` insets as WebView padding and consumes them. The activity uses `adjustResize`; on older Android versions the framework applies its legacy inset behavior.
@@ -109,5 +111,7 @@ adb shell am start -n dev.coddy.mobile/.MainActivity
 ```
 
 On an emulator whose `Build.FINGERPRINT` contains `sdk_gphone`, `generic` or `emulator`, this build passes `demo:true` in the native start request and uses the private `filesDir/smoke` root for start, status and import. It does not expose a JavaScript interface or use a marker file. On other fingerprints, even a smoke build uses the normal root and does not request demo mode. Use a disposable emulator: the app package and AndroidKeyStore key are shared with normal builds, and installation with `-r` retains app data. Grant notifications before launch to avoid the runtime prompt; on pre-33 emulators omit the grant. Widget snapshots are shared with the app package and can remain stale across build changes.
+
+From the repository root, run `python3 tests/android_smoke.py emulator-5590 --issues` with your emulator serial to check the public warning, load GitHub sign-in inside the app and return to the same answer. This optional check contacts GitHub but never signs in or submits an issue. Omit `--issues` for the offline smoke test.
 
 Debug keystores are generated under each `OUT_DIR`. To replace a previously installed debug build with `adb install -r`, set `DEBUG_KEYSTORE` to the same keystore used for that build, or uninstall the old app first (which deletes its app data).

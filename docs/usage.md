@@ -17,7 +17,7 @@ Your prompts and files that the agent reads into context can be sent to the prov
 
 Read the [mobile privacy policy](https://coddy.dev/privacy/mobile/) without a network connection on the first screen or in **Settings → Privacy policy**. **Withdraw consent** stops new provider requests, including retries, but cannot recall requests already sent. It does not erase local files, credentials or provider records. Revoke a key at the provider. To remove local data, clear Android app storage or choose Delete App on iOS. An iOS Keychain entry may survive removal.
 
-To flag a finished answer, tap the flag below it. Pick a category and optionally enter or insert up to 2,000 characters, then edit out secrets and personal details. Only **Send report** sends the category and optional excerpt to the Coddy Project for review in a private GitHub issue. Keep the receipt. If delivery is not confirmed, check before retrying to avoid duplicate reports. Reporting does not require sharing the whole chat or signing in to GitHub.
+Tap the flag below a finished answer, read the warning and choose **Open GitHub**. A separate window inside Coddy opens [a new public issue](https://github.com/coddy-project/coddy-mobile/issues/new). Sign in to GitHub to post. Describe the problem without sharing private code, passwords, keys or personal details. Coddy does not fill in the answer or attach your chat. GitHub publishes the issue under your GitHub name. **Close** returns to the chat without submitting the form.
 
 ## Import a project ZIP
 

@@ -331,6 +331,16 @@ public final class MainActivity extends Activity {
         view.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (IssuePolicy.PATH.equals(request.getUrl().getPath())) {
+                    String current = view.getUrl();
+                    if (current != null && isAllowed(Uri.parse(current)) && !request.isRedirect()
+                            && IssuePolicy.opens(origin, request.getUrl().toString(), request.isForMainFrame(),
+                                    request.hasGesture(), request.getMethod())) {
+                        Class<?> target = Build.VERSION.SDK_INT >= 28 ? IssueActivity.class : IssueActivity.Legacy.class;
+                        startActivity(new Intent(MainActivity.this, target));
+                    }
+                    return true;
+                }
                 return !isAllowed(request.getUrl());
             }
 
