@@ -14,11 +14,18 @@ import (
 func TestProviderRoundTrip(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Model string
+			Model    string
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
 			Tools []struct{ Function struct{ Name string } }
 		}
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != "mobile-test" || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test-fixture" {
 			t.Error("unexpected model request")
+		}
+		if len(request.Messages) == 0 || request.Messages[0].Role != "system" || !strings.Contains(string(request.Messages[0].Content), "Coddy Mobile safety") {
+			t.Error("mobile safety policy missing from provider input")
 		}
 		for _, tool := range request.Tools {
 			if !mobileRestriction().Allows(tool.Function.Name) {
@@ -64,8 +71,16 @@ func TestProviderRoundTrip(t *testing.T) {
 				return string(data)
 			}
 			if i == 0 {
+				call("POST", "coddy/providers/models", `{}`, 403)
+				call("POST", "v1/responses", `{"model":"agent","input":"test"}`, 403)
+				call("PUT", "coddy/mobile/consent", `{}`, 400)
+				call("PUT", "coddy/mobile/consent", `{"accepted":true,"version":0}`, 400)
+				call("PUT", "coddy/mobile/consent", `{"accepted":true,"version":1}`, 200)
 				call("POST", "coddy/providers/models", `{"name":"bad","type":"openai","api_key_command":"invalid"}`, 400)
 				call("PUT", "coddy/config", `{"providers":[{"name":"cloud","type":"openai","api_key":"test-fixture"}],"models":[{"model":"cloud/mobile-test","stream":false,"max_tokens":512}],"agent":{"model":"cloud/mobile-test","prompt_suggestions":false,"llm_retry_max":0}}`, 200)
+			}
+			if !strings.Contains(call("GET", "coddy/mobile/consent", "", 200), `"accepted":true`) {
+				t.Fatal("consent was not saved")
 			}
 			call("GET", "coddy/config", "", 200)
 			if !strings.Contains(call("GET", "v1/models", "", 200), "cloud/mobile-test") {
@@ -74,6 +89,11 @@ func TestProviderRoundTrip(t *testing.T) {
 			answer := call("POST", "v1/responses", `{"model":"agent","input":"test","stream":true}`, 200)
 			if !strings.Contains(answer, "mobile-transport-ok") || srv.activity.snapshot().Event != "done" {
 				t.Fatalf("turn: %s", answer[max(0, len(answer)-620):])
+			}
+			if i == 1 {
+				call("PUT", "coddy/mobile/consent", `{"accepted":false,"version":1}`, 200)
+				call("POST", "v1/responses", `{"model":"agent","input":"test"}`, 403)
+				call("POST", "coddy/providers/models", `{}`, 403)
 			}
 		}()
 	}

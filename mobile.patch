@@ -25,7 +25,7 @@
  	}
 -	return &http.Client{Transport: &httpTraceTransport{inner: rt, modelRequests: true}, Timeout: timeout}, nil
 -}
-+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &httpTraceTransport{inner: rt, modelRequests: true}, Timeout: timeout}, nil
++	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: mobileTransport{&httpTraceTransport{inner: rt, modelRequests: true}}, Timeout: timeout}, nil
 +}
 --- a/internal/llm/proxy_http_client.go
 +++ b/internal/llm/proxy_http_client.go
@@ -34,7 +34,7 @@
  		return nil, err
  	}
 -	return &http.Client{Transport: &httpTraceTransport{inner: rt}}, nil
-+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &httpTraceTransport{inner: rt}}, nil
++	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: mobileTransport{&httpTraceTransport{inner: rt}}}, nil
  }
  
  // providerHTTPClientArg is the compatibility boundary for provider helpers.
@@ -219,3 +219,28 @@
  
            {modelsFetched && modelsError ? (
              <span
+--- a/external/ui/src/main.tsx
++++ b/external/ui/src/main.tsx
+@@ -5,4 +5,5 @@
+ import React from "react";
+ import ReactDOM from "react-dom/client";
++import { MobilePrivacy } from "./MobilePrivacy";
+ import "./styles.scss";
+ import { App } from "./ui/App";
+@@ -76,8 +77,10 @@
++document.documentElement.dataset.coddyMobile = "true";
+ ReactDOM.createRoot(document.getElementById("root")!).render(
+   <React.StrictMode>
+     <I18nProvider>
++      <MobilePrivacy>
+       <ConfirmProvider>
+         <AuthGate>
+           <EnvScope>
+             <ExtensionsProvider>
+               <App />
+@@ -87,4 +90,5 @@
+         <ImageMenuHost />
+       </ConfirmProvider>
++      </MobilePrivacy>
+     </I18nProvider>
+   </React.StrictMode>,

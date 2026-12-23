@@ -56,6 +56,9 @@ func TestEmbeddedMobile(t *testing.T) {
 	request("coddy/sessions", "", "wrong", "", 403)
 	request("coddy/sessions", "", srv.Token, "http://127.0.0.1:1234", 403)
 	request("coddy/sessions/foo/terminal", "{}", srv.Token, "", 403)
+	// Reporting is a native user navigation, never an HTTP forwarding API.
+	request("coddy/mobile/open-report", "", srv.Token, "", 403)
+	request("coddy/mobile/response-reports", "{}", srv.Token, "", 403)
 	page, _ := request("", "", srv.Token, "", 200)
 	if !strings.Contains(page, "app.js") || strings.Contains(page, srv.Token) {
 		t.Fatal("wrong shell")

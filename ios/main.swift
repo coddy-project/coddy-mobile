@@ -358,6 +358,18 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadHome() }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let frameOrigin = navigationAction.sourceFrame.securityOrigin
+        if navigationAction.navigationType == .linkActivated, navigationAction.request.httpMethod == "GET",
+           navigationAction.sourceFrame.isMainFrame,
+           navigationAction.targetFrame?.isMainFrame == true,
+           frameOrigin.protocol == "http", frameOrigin.host == "127.0.0.1", frameOrigin.port == origin.port,
+           let url = navigationAction.request.url, isAllowed(url),
+           let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           parts.percentEncodedPath == "/coddy/mobile/open-report", parts.percentEncodedQuery == nil, parts.percentEncodedFragment == nil {
+            decisionHandler(.cancel)
+            if presentedViewController == nil { present(ReportViewController(), animated: true) }
+            return
+        }
         decisionHandler(navigationAction.targetFrame != nil && isAllowed(navigationAction.request.url) ? .allow : .cancel)
     }
 
@@ -409,6 +421,119 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         }
     }
     #endif
+}
+
+private final class ReportViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private let reportURL = URL(string: "https://github.com/coddy-project/coddy-mobile/issues/new")!
+    private var webView: WKWebView?
+    private let errorLabel = UILabel()
+    private var backButton: UIBarButtonItem!
+    private var retryButton: UIBarButtonItem!
+    private var rulesReady = false
+    private var isRussian: Bool { Locale.preferredLanguages.first?.lowercased().hasPrefix("ru") == true }
+    private func text(_ english: String, _ russian: String) -> String { isRussian ? russian : english }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        let bar = UIToolbar()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        backButton = UIBarButtonItem(title: text("Back", "Назад"), style: .plain, target: self, action: #selector(goBack))
+        retryButton = UIBarButtonItem(title: text("Retry", "Повторить"), style: .plain, target: self, action: #selector(retry))
+        let close = UIBarButtonItem(title: text("Close", "Закрыть"), style: .plain, target: self, action: #selector(closeReport))
+        bar.items = [close, UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil), backButton, retryButton]
+        view.addSubview(bar)
+        errorLabel.text = text("Could not load GitHub. Check your connection and try again.", "Не удалось загрузить GitHub. Проверьте подключение и повторите попытку.")
+        errorLabel.numberOfLines = 0
+        errorLabel.textAlignment = .center
+        errorLabel.isHidden = true
+        errorLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(errorLabel)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor), bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            errorLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor), errorLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            errorLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+            errorLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -24)
+        ])
+        backButton.isEnabled = false
+        configure(bar: bar)
+    }
+
+    private func configure(bar: UIToolbar) {
+        let rules = """
+        [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+         {"trigger":{"url-filter":"^https://github[.]com/"},"action":{"type":"ignore-previous-rules"}},
+         {"trigger":{"url-filter":"^https://github[.]githubassets[.]com/"},"action":{"type":"ignore-previous-rules"}},
+         {"trigger":{"url-filter":"^https://avatars[.]githubusercontent[.]com/"},"action":{"type":"ignore-previous-rules"}},
+         {"trigger":{"url-filter":"^https://user-images[.]githubusercontent[.]com/"},"action":{"type":"ignore-previous-rules"}}]
+        """
+        retryButton.isEnabled = false
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "coddy-report", encodedContentRuleList: rules) { [weak self] list, error in
+            guard let self = self else { return }
+            self.retryButton.isEnabled = true
+            guard let list = list, error == nil else { self.showError(); return }
+            let controller = WKUserContentController()
+            controller.add(list)
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            config.userContentController = controller
+            let webView = WKWebView(frame: .zero, configuration: config)
+            webView.navigationDelegate = self
+            webView.uiDelegate = self
+            webView.translatesAutoresizingMaskIntoConstraints = false
+            self.view.insertSubview(webView, belowSubview: self.errorLabel)
+            NSLayoutConstraint.activate([
+                webView.topAnchor.constraint(equalTo: bar.bottomAnchor), webView.bottomAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.bottomAnchor),
+                webView.leadingAnchor.constraint(equalTo: self.view.leadingAnchor), webView.trailingAnchor.constraint(equalTo: self.view.trailingAnchor)
+            ])
+            self.webView = webView
+            self.rulesReady = true
+            self.retry()
+        }
+    }
+
+    private func allowed(_ url: URL?) -> Bool {
+        guard let url = url else { return false }
+        return url.scheme == "https" && url.host == "github.com" && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
+    }
+
+    @objc private func closeReport() { dismiss(animated: true) }
+    @objc private func goBack() { if webView?.canGoBack == true { errorLabel.isHidden = true; webView?.goBack() } }
+    @objc private func retry() {
+        errorLabel.isHidden = true
+        if !rulesReady {
+            guard let bar = view.subviews.compactMap({ $0 as? UIToolbar }).first else { showError(); return }
+            configure(bar: bar)
+        } else {
+            // Never replay a GitHub form POST after a network error.
+            webView?.isHidden = false
+            webView?.load(URLRequest(url: reportURL))
+        }
+    }
+    private func showError() {
+        webView?.isHidden = true
+        backButton.isEnabled = false
+        errorLabel.isHidden = false
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.targetFrame?.isMainFrame == true && !action.shouldPerformDownload && allowed(action.request.url) ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
+            decisionHandler(.cancel)
+            showError()
+            return
+        }
+        decisionHandler(response.isForMainFrame && response.canShowMIMEType && !disposition.contains("attachment") && allowed(response.response.url) ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { errorLabel.isHidden = true; backButton.isEnabled = webView.canGoBack }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if (error as NSError).code != NSURLErrorCancelled { showError() } }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if (error as NSError).code != NSURLErrorCancelled { showError() } }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { showError() }
 }
 
 @main

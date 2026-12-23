@@ -4,7 +4,7 @@ Coddy Mobile is a prototype. The agent runs on the device, while the selected pr
 
 ## Start a conversation
 
-Open the app and choose a provider in the first-run picker, or configure one in Settings. The mobile profile accepts literal API keys for OpenAI, Anthropic, NeuralDeep and OpenCode at the approved HTTPS endpoints. OAuth, ACP, shell-based credentials, custom endpoints and proxies are not supported. If model listing fails, the picker may select a preset model; check the selected model before sending a prompt.
+Read the provider disclosure before connecting. **Not now** keeps provider access off. **Allow and continue** enables provider requests, including model discovery before the first message. Providers may bill you for usage. Choose a provider in the first-run picker, or configure one in Settings. The mobile profile accepts literal API keys for OpenAI, Anthropic, NeuralDeep and OpenCode at the approved HTTPS endpoints. OAuth, ACP, shell-based credentials, custom endpoints and proxies are not supported. If model listing fails, the picker may select a preset model; check the selected model before sending a prompt.
 
 Enter a request in the composer and send it. The app creates a sample `README.md` in its private project on first start; ask `read README.md` to try the read tool. Review questions and permission requests in the app. You can reopen conversations from History. The mobile agent can read, search, write and edit files, create directories and ask questions within its project. It cannot run commands or use MCP, remote tools or workspace switching.
 
@@ -13,9 +13,16 @@ Enter a request in the composer and send it. The app creates a sample `README.md
 
 Your prompts and files that the agent reads into context can be sent to the provider. Imports live in one shared project, not separate security boundaries. Settings are encrypted with a device-protected key, but project files and session history are ordinary files in app-private storage, not encrypted by the mobile adapter. There is no project export or migration from the old `history.json` fixture. Uninstalling or losing the device key can make data unavailable; see [architecture](architecture.md).
 
+## Privacy and reports
+
+Read the [mobile privacy policy](https://coddy.dev/privacy/mobile/) without a network connection on the first screen or in **Settings → Privacy policy**. **Withdraw consent** stops new provider requests, including retries, but cannot recall requests already sent. It does not erase local files, credentials or provider records. Revoke a key at the provider. To remove local data, clear Android app storage or choose Delete App on iOS. An iOS Keychain entry may survive removal.
+
+Tap the flag below a finished answer, read the warning and choose **Open GitHub**. A separate window inside Coddy opens [a new public issue](https://github.com/coddy-project/coddy-mobile/issues/new). Sign in to GitHub to post. Describe the problem without sharing private code, passwords, keys or personal details. Coddy does not fill in the answer or attach your chat. GitHub publishes the issue under your GitHub name. **Close** returns to the chat without submitting the form.
+
 ## Import a project ZIP
 
-- **Android:** long-press the web page, choose **Import project ZIP**, then select a file in the system document picker. This native menu replaces long-press web selection.
+- **Android phones:** long-press the web page, choose **Import project ZIP**, then select a file in the system document picker.
+- **Android desktop and Chromebooks:** click **Import ZIP** or press **Ctrl+O** to open the system picker. You can also drag a single ZIP from a file manager onto the import bar if the file manager grants read access. The shortcut works even when the bar is hidden. In desktop mode the web view keeps its own text selection and context menu.
 - **iOS:** open a ZIP in Files and choose Coddy from the share/open menu, or long-press the Coddy home-screen icon and choose **Import ZIP**.
 
 The host copies the selected ZIP to private storage, asks the core to extract it and reports the resulting folder or an error. Each successful import creates a new `project/import-...` folder. Ask Coddy to list or read that folder; imports do not switch workspaces.
