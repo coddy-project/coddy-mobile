@@ -51,7 +51,7 @@ jobs:
         platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
     permissions:
       contents: write
-      actions: read
+      actions: write
     uses: ./.github/workflows/release-platform.yaml
     with:
       platform: ${{ matrix.platform }}
