@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=${CODDY_AGENT_SHA:-5ad4c7c7706b03d0acc855cbd2bbc075d9998071}
+revision=${CODDY_AGENT_SHA:-8467bda729768808c86a48d92428cde4cce03833}
 if [[ ! $revision =~ ^[0123456789abcdef]{40}$ ]]; then
     echo 'CODDY_AGENT_SHA must be a full lowercase 40-hex commit SHA' >&2
     exit 2

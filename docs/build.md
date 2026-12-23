@@ -4,7 +4,7 @@ These instructions build the prototype from source. Run commands from the reposi
 
 ## Source and prerequisites
 
-Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `5ad4c7c7706b03d0acc855cbd2bbc075d9998071`. Staging exports that revision, applies `mobile.patch`, installs UI dependencies with `npm ci`, copies the mobile consent UI and provider transport guard, tests consent and the mobile provider picker, builds the upstream UI and copies `engine/` into the staged Go module. It does not modify the upstream checkout. Dependency downloads can require network access.
+Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `8467bda729768808c86a48d92428cde4cce03833`. Staging exports that revision, applies `mobile.patch`, installs UI dependencies with `npm ci`, copies the mobile consent UI and provider transport guard, tests consent and the mobile provider picker, builds the upstream UI and copies `engine/` into the staged Go module. It does not modify the upstream checkout. Dependency downloads can require network access.
 
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent
