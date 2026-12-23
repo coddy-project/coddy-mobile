@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=${CODDY_AGENT_SHA:-8f7f09c4746d8e47af8e3720df80d5cd59b1a877}
+revision=${CODDY_AGENT_SHA:-6dacf1780d2b2327636e5f21743e9374fc64db3c}
 if [[ ! $revision =~ ^[0123456789abcdef]{40}$ ]]; then
     echo 'CODDY_AGENT_SHA must be a full lowercase 40-hex commit SHA' >&2
     exit 2
@@ -24,12 +24,18 @@ stage=$(mktemp -d build/source.XXXXXXXX)
 git -C "$agent" archive "$revision" go.mod go.sum internal external sdk docs | tar -xf - -C "$stage" --exclude='docs/assets/*'
 git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-logo-mark-flat-alert.svg,favicon-32.png,favicon.ico,apple-touch-icon.png} | tar -xf - -C "$stage"
 (cd "$stage" && patch -p1 -F0 -f >&2) < mobile.patch
+# Do not ship a core that can send provider requests but lacks the report or revocation controls.
+for feature in messages/ResponseReport settings/PrivacyPolicyLink; do
+    test -f "$stage/external/ui/src/ui/$feature.tsx" || { echo "Missing $feature in agent revision $revision" >&2; exit 1; }
+done
+cp mobile-llm/consent.go "$stage/internal/llm/mobile_consent.go"
+cp mobile-ui/* "$stage/external/ui/src/"
 cp tests/mobilePicker.test.tsx "$stage/external/ui/src/ui/onboarding/"
 cp webview-css.mjs tests/webview-css.test.mjs "$stage/external/ui/"
 (
     cd "$stage/external/ui"
     npm ci --no-fund --no-audit
-    npm test -- src/ui/onboarding/mobilePicker.test.tsx
+    npm test -- src/ui/onboarding/mobilePicker.test.tsx src/MobilePrivacy.test.tsx
     npm run build:go
     node webview-css.mjs
     node webview-css.test.mjs styles.css

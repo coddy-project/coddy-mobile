@@ -1,0 +1,43 @@
+Last updated 23 December 2026
+
+This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the Coddy Project. You do not need a Coddy account. The agent runs on your device and connects directly to the AI provider you choose.
+
+## Connecting a provider
+
+You enter an API key for OpenAI, Anthropic, NeuralDeep or OpenCode. Coddy uses the key to authenticate HTTPS requests to that provider and asks for your consent before the first request, whether it lists available models or sends a turn. Looking up available models can send your key before you send your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent to stop future requests. Withdrawal does not change records the provider already holds, and it does not affect reports you send voluntarily.
+
+## Projects and conversations
+
+When you select a ZIP file, Coddy extracts a copy into the app's private storage. Importing the archive does not send it to a model. Each import gets a folder in the same workspace. The agent can read files from more than one import in a conversation.
+
+To generate replies and propose changes, Coddy sends the provider your prompt, conversation context and tool results. These can include file names, paths, source code, entire files and personal information in those files. A multimodal model can also read images, including images inside an imported ZIP. The provider returns answers and requests for tool actions. File edits affect the local copy.
+
+Only use files you have permission to share. Keep passwords, private keys and confidential material out of prompts and projects. Your provider and any model services it uses process requests under their own terms.
+
+## Device storage and notifications
+
+Coddy encrypts provider settings, including API keys, using a key protected by Android Keystore or iOS Keychain. Project files and chat history are ordinary files in app-private storage. They do not have this additional layer of encryption.
+
+If you enable notifications, the app can tell you when a task finishes or needs input. The status widget displays the last known task state. These notices do not include prompts or replies. Android can run a foreground service to monitor a task you started.
+
+Coddy Mobile does not sell personal data or use your prompts or files for advertising. Normal model requests go directly to the provider, not through the Coddy Project.
+
+## Reports to the Coddy Project
+
+Only when you choose to send a report about a response does the Coddy core on your device send that report over HTTPS to https://coddy.dev/api/response-reports, an endpoint run by the Coddy Project. Your AI provider is not involved, and nothing is sent automatically.
+
+A report carries the category you pick and an optional excerpt you type, paste or insert from the answer, up to 2000 characters. The text starts empty and stays editable until you send. Source files, API keys, chat history and device or account identifiers are never attached for you. The server receives your IP address and technical connection data, such as the time of the request.
+
+Coddy Project moderators review reports in private GitHub issues. Keep passwords, keys and personal details out of the excerpt. Once a report becomes an issue, GitHub processes it under the GitHub General Privacy Statement (https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+
+The app shows a receipt id after you send. Keep it if you may want the report removed. To ask for deletion, ask for a private channel under Contact, then share the receipt id privately. Reports are kept until triage and any necessary follow-up are complete. There is no automatic deletion schedule.
+
+## Retention and deletion
+
+Local projects, history and settings have no automatic expiry. To erase them on Android, clear the app's storage in system settings or uninstall it. On iOS, choose Delete App rather than Offload App. A key used to protect settings may remain in iOS Keychain after deletion. Removing the app does not remove your original ZIP file.
+
+Revoke the API key with your provider to stop further use of that key. Removing local data does not delete requests already sent. Contact your provider about its retention periods and deletion options.
+
+## Contact
+
+For privacy questions, contact the Coddy Mobile maintainers on GitHub (https://github.com/coddy-project/coddy-mobile/issues). Issues are public. Do not post personal details, API keys, code or chat logs. For a private inquiry, ask for a private contact channel without describing the issue in public.

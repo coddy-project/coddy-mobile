@@ -25,6 +25,14 @@ The agent executes on the phone, but model requests go to a remote provider. Pro
 
 The adapter rejects custom endpoints, command credentials, OAuth/ACP configurations and proxies. It disables usage collectors and rejects conflicting NeuralDeep or OpenCode process endpoint overrides. The staged transport overlay refuses provider redirects; coverage needs review on upstream updates. Settings responses redact stored API keys. The first-run picker shows the four supported providers, but a failed model listing can leave a preset selected, so inspect it before sending.
 
+## Consent and response reports
+
+The mobile overlay mounts `MobilePrivacy` before the provider picker or chat. It loads a bundled, text-only copy of [the policy](https://coddy.dev/privacy/mobile/) without accessing the website. `GET /coddy/mobile/consent` reads the decision. An explicit `PUT` records the disclosure version in `coddy/provider-consent` outside the project. Without a current decision, the engine blocks model discovery, response turns and prompt suggestions. A transport check also blocks new provider requests from previously constructed clients. Withdrawal removes the record. It does not undo requests already in flight. The offline smoke profile does not use a provider connection or grant permission to one.
+
+The chat flag uses a separate, optional route. `POST /coddy/mobile/response-reports` accepts a category and an optional excerpt. The engine builds a new request to `https://coddy.dev/api/response-reports` without forwarding the local headers or provider key. Redirects are refused. Only a 201 response with a valid receipt confirms delivery. The [relay](../reports/README.md) creates a private GitHub issue. Keep the GitHub token on the server. WebView has no additional network permissions.
+
+When the disclosure changes, update the English policy and `mobile-ui/mobile-policy.txt` together. For a new recipient or scope, update both localized summaries and increment the disclosure version in `engine/consent.go` (including the record) and `mobile-ui/MobilePrivacy.tsx`. Test both a fresh install and an upgrade from a previous decision.
+
 ## Storage and key lifecycle
 
 The engine saves provider and model settings in `coddy/mobile-settings.enc` using AES-GCM with a fresh random nonce per save. Android generates a random 32-byte storage key, wraps it with an AndroidKeyStore AES-GCM key and stores the wrapped value in private preferences. iOS stores the random key in the device-only Keychain, accessible while the device is unlocked. Neither host exposes the key to the web view.

@@ -4,7 +4,7 @@ Coddy Mobile is a prototype. The agent runs on the device, while the selected pr
 
 ## Start a conversation
 
-Open the app and choose a provider in the first-run picker, or configure one in Settings. The mobile profile accepts literal API keys for OpenAI, Anthropic, NeuralDeep and OpenCode at the approved HTTPS endpoints. OAuth, ACP, shell-based credentials, custom endpoints and proxies are not supported. If model listing fails, the picker may select a preset model; check the selected model before sending a prompt.
+Read the provider disclosure before connecting. **Not now** keeps provider access off. **Allow and continue** enables provider requests, including model discovery before the first message. Providers may bill you for usage. Choose a provider in the first-run picker, or configure one in Settings. The mobile profile accepts literal API keys for OpenAI, Anthropic, NeuralDeep and OpenCode at the approved HTTPS endpoints. OAuth, ACP, shell-based credentials, custom endpoints and proxies are not supported. If model listing fails, the picker may select a preset model; check the selected model before sending a prompt.
 
 Enter a request in the composer and send it. The app creates a sample `README.md` in its private project on first start; ask `read README.md` to try the read tool. Review questions and permission requests in the app. You can reopen conversations from History. The mobile agent can read, search, write and edit files, create directories and ask questions within its project. It cannot run commands or use MCP, remote tools or workspace switching.
 
@@ -12,6 +12,12 @@ Enter a request in the composer and send it. The app creates a sample `README.md
 <img src="assets/ios-read.png" alt="Coddy Mobile reading the sample README on iOS" width="260">
 
 Your prompts and files that the agent reads into context can be sent to the provider. Imports live in one shared project, not separate security boundaries. Settings are encrypted with a device-protected key, but project files and session history are ordinary files in app-private storage, not encrypted by the mobile adapter. There is no project export or migration from the old `history.json` fixture. Uninstalling or losing the device key can make data unavailable; see [architecture](architecture.md).
+
+## Privacy and reports
+
+Read the [mobile privacy policy](https://coddy.dev/privacy/mobile/) without a network connection on the first screen or in **Settings → Privacy policy**. **Withdraw consent** stops new provider requests, including retries, but cannot recall requests already sent. It does not erase local files, credentials or provider records. Revoke a key at the provider. To remove local data, clear Android app storage or choose Delete App on iOS. An iOS Keychain entry may survive removal.
+
+To flag a finished answer, tap the flag below it. Pick a category and optionally enter or insert up to 2,000 characters, then edit out secrets and personal details. Only **Send report** sends the category and optional excerpt to the Coddy Project for review in a private GitHub issue. Keep the receipt. If delivery is not confirmed, check before retrying to avoid duplicate reports. Reporting does not require sharing the whole chat or signing in to GitHub.
 
 ## Import a project ZIP
 

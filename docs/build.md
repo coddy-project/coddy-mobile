@@ -4,7 +4,7 @@ These instructions build the prototype from source. Run commands from the reposi
 
 ## Source and prerequisites
 
-Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `8f7f09c4746d8e47af8e3720df80d5cd59b1a877`. Staging exports that revision, applies `mobile.patch`, installs UI dependencies with `npm ci`, tests the mobile provider picker, builds the upstream UI and copies `engine/` into the staged Go module. It does not modify the upstream checkout. Dependency downloads can require network access.
+Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `6dacf1780d2b2327636e5f21743e9374fc64db3c`. Staging exports that revision, applies `mobile.patch`, installs UI dependencies with `npm ci`, copies the mobile consent UI and provider transport guard, tests consent and the mobile provider picker, builds the upstream UI and copies `engine/` into the staged Go module. It does not modify the upstream checkout. Dependency downloads can require network access.
 
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent
@@ -34,6 +34,12 @@ SIGNING=unsigned OUT_DIR=/tmp/coddy-unsigned ./android/build.sh
 ```
 
 This produces an aligned unsigned APK. Sign a copy with your own appropriate signing key before installing or distributing it. The host checks 16 KiB ELF load alignment, stores native libraries uncompressed and runs `zipalign -P 16`. `REQUIRE_16K=0` disables the alignment check for diagnostics, not a compatible release. The Android guide lists output, SDK, ABI and signing overrides; the core script uses `ANDROID_NDK_HOME`, while the host accepts `ANDROID_NDK_DIR`.
+
+For Google Play, use the [release AAB instructions](android-release.md). The APK path above is not a Play release. Build both native libraries from a fresh stage first. The pinned agent commit must be reachable from `coddy-agent/main` for GitHub Actions. If the agent change is squash-merged, update the pin to the new commit and rerun the tests before publishing this branch.
+
+### Android provider consent
+
+Use a disposable API 34+ emulator with a **fresh normal build**, not a smoke build. Grant notification permission to avoid the system prompt. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
 
 ### Android smoke test
 

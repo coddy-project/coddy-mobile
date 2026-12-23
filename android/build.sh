@@ -19,6 +19,18 @@ MIN_API=${MIN_API:-26}
 TARGET_API=${TARGET_API:-36}
 REQUIRE_16K=${REQUIRE_16K:-1}
 SMOKE=${SMOKE:-0}
+BUILD_FORMAT=${BUILD_FORMAT:-apk}
+[[ $BUILD_FORMAT == apk || $BUILD_FORMAT == aab ]] || fail "BUILD_FORMAT must be apk or aab"
+if [[ $BUILD_FORMAT == aab ]]; then
+    [[ $SMOKE == 0 ]] || fail "SMOKE is forbidden for AAB"
+    [[ $REQUIRE_16K == 1 ]] || fail "AAB requires 16 KiB-compatible libraries"
+    [[ ${VERSION_CODE:-} =~ ^[1-9][0-9]*$ ]] || fail "VERSION_CODE must be a positive integer"
+    (( ${#VERSION_CODE} <= 10 )) || fail "VERSION_CODE exceeds Play limit"
+    (( VERSION_CODE <= 2100000000 )) || fail "VERSION_CODE exceeds Play limit"
+    [[ -n ${VERSION_NAME:-} ]] || fail "VERSION_NAME is required"
+    [[ ${SIGNING:-} == unsigned || ${SIGNING:-} == upload ]] || fail "AAB requires explicit SIGNING=unsigned or SIGNING=upload"
+    [[ -f ${BUNDLETOOL_JAR:-} ]] || fail "BUNDLETOOL_JAR must point to bundletool jar"
+fi
 [[ $SMOKE == 0 || $SMOKE == 1 ]] || fail "SMOKE must be 0 or 1"
 
 read -r -a ABI_LIST <<< "${ABIS:-arm64-v8a x86_64}"
@@ -27,7 +39,7 @@ read -r -a ABI_LIST <<< "${ABIS:-arm64-v8a x86_64}"
 [[ -d $CODDY_CORE_DIR ]] || fail "libcoddy directory not found: $CODDY_CORE_DIR"
 command -v python3 >/dev/null 2>&1 || fail "python3 is required"
 SIGNING=${SIGNING:-debug}
-[[ $SIGNING == debug || $SIGNING == unsigned ]] || fail "SIGNING must be debug or unsigned"
+[[ $SIGNING == debug || $SIGNING == unsigned || ( $BUILD_FORMAT == aab && $SIGNING == upload ) ]] || fail "invalid SIGNING for build format"
 if [[ $SIGNING == debug ]]; then command -v keytool >/dev/null 2>&1 || fail "keytool is required"; fi
 
 if [[ -z ${BUILD_TOOLS_DIR:-} ]]; then
@@ -111,7 +123,11 @@ for abi in "${ABI_LIST[@]}"; do
 done
 
 PROJECT_KEY=$(printf '%s' "$SCRIPT_DIR" | sha256sum | awk '{print substr($1, 1, 12)}')
-OUT_ROOT=${OUT_DIR:-${TMPDIR:-/tmp}/coddy-mobile-android-$PROJECT_KEY}
+if [[ $BUILD_FORMAT == aab ]]; then
+    OUT_ROOT=${OUT_DIR:-$PROJECT_ROOT/build/aab-release}
+else
+    OUT_ROOT=${OUT_DIR:-${TMPDIR:-/tmp}/coddy-mobile-android-$PROJECT_KEY}
+fi
 WORK_DIR=$OUT_ROOT/work
 APK_OUT=$OUT_ROOT/coddy-debug.apk
 KEYSTORE=${DEBUG_KEYSTORE:-$OUT_ROOT/debug.keystore}
@@ -123,14 +139,30 @@ printf 'package dev.coddy.mobile; final class BuildOptions { static final boolea
 
 printf '%s\n' "[1/6] Compiling resources and linking manifest"
 "$AAPT2" compile --dir "$SCRIPT_DIR/res" -o "$WORK_DIR/resources.zip"
+LINK_OPTIONS=(--debug-mode)
+LINK_MANIFEST=$SCRIPT_DIR/AndroidManifest.xml
+if [[ $BUILD_FORMAT == aab ]]; then
+    LINK_MANIFEST=$WORK_DIR/AndroidManifest.xml
+    python3 - "$SCRIPT_DIR/AndroidManifest.xml" "$LINK_MANIFEST" "$VERSION_CODE" "$VERSION_NAME" <<'PYXML'
+import sys
+import xml.etree.ElementTree as ET
+ET.register_namespace('android', 'http://schemas.android.com/apk/res/android')
+tree = ET.parse(sys.argv[1])
+ns = '{http://schemas.android.com/apk/res/android}'
+tree.getroot().set(ns + 'versionCode', sys.argv[3])
+tree.getroot().set(ns + 'versionName', sys.argv[4])
+tree.write(sys.argv[2], encoding='utf-8', xml_declaration=True)
+PYXML
+    LINK_OPTIONS=(--proto-format)
+fi
 "$AAPT2" link \
     -o "$WORK_DIR/base.apk" \
     -I "$ANDROID_JAR" \
-    --manifest "$SCRIPT_DIR/AndroidManifest.xml" \
+    --manifest "$LINK_MANIFEST" \
     -R "$WORK_DIR/resources.zip" \
     --min-sdk-version "$MIN_API" \
     --target-sdk-version "$TARGET_API" \
-    --debug-mode
+    "${LINK_OPTIONS[@]}"
 
 printf '%s\n' "[2/6] Compiling Java"
 mapfile -t JAVA_SOURCES < <(find "$SCRIPT_DIR/src" -type f -name '*.java' | LC_ALL=C sort)
@@ -183,6 +215,11 @@ for abi in "${ABI_LIST[@]}"; do
     rm -f "$abi_dir/coddy_jni.o"
     check_elf_16k "$abi_dir/libcoddy_jni.so"
 done
+
+if [[ $BUILD_FORMAT == aab ]]; then
+    export WORK_DIR OUT_ROOT SIGNING BUNDLETOOL_JAR
+    exec "$SCRIPT_DIR/build-aab.sh"
+fi
 
 printf '%s\n' "[5/6] Packaging uncompressed native libraries and aligning for 16 KiB"
 cp "$WORK_DIR/base.apk" "$WORK_DIR/unsigned-unaligned.apk"
