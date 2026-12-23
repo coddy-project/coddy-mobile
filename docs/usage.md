@@ -15,7 +15,8 @@ Your prompts and files that the agent reads into context can be sent to the prov
 
 ## Import a project ZIP
 
-- **Android:** long-press the web page, choose **Import project ZIP**, then select a file in the system document picker. This native menu replaces long-press web selection.
+- **Android phones:** long-press the web page, choose **Import project ZIP**, then select a file in the system document picker.
+- **Android desktop and Chromebooks:** click **Импорт ZIP** or press **Ctrl+O** to open the system picker. You can also drag a single ZIP from a file manager onto the import bar if the file manager grants read access. The shortcut works even when the bar is hidden. In desktop mode the web view keeps its own text selection and context menu.
 - **iOS:** open a ZIP in Files and choose Coddy from the share/open menu, or long-press the Coddy home-screen icon and choose **Import ZIP**.
 
 The host copies the selected ZIP to private storage, asks the core to extract it and reports the resulting folder or an error. Each successful import creates a new `project/import-...` folder. Ask Coddy to list or read that folder; imports do not switch workspaces.

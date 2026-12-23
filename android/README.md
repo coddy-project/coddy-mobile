@@ -77,7 +77,13 @@ A random 32-byte storage key is encrypted with an AndroidKeyStore AES-GCM key an
 
 The host polls native status while visible and starts a visible foreground service when it detects an active turn. The service polls for completion, errors, permission requests and questions, and stops when the turn ends, on a polling error, or after ten minutes. Android may still stop the process; a turn beginning immediately before the app is backgrounded can be missed. Notification permission is requested on Android 13 and later. Notifications contain no turn content. Android may restrict foreground services, and special-use foreground services are subject to store policy review.
 
-Long-press the web page and select **Import project ZIP** to open the system document picker. The host copies at most 20 MiB to private `filesDir/import.zip`, calls native `{"op":"import"}`, displays the returned folder or error, and removes the ZIP. Extraction and validation are performed by the Go core under `project/<folder>`. Long-press web selection is replaced by this native menu.
+On touch devices, long-press the web page and select **Import project ZIP** to open the system document picker. This replaces long-press text selection only while the desktop bar is hidden. The host copies at most 20 MiB to private `filesDir/import.zip`, calls native `{"op":"import"}`, displays the returned folder or error, and removes the ZIP. Extraction and validation are performed by the Go core under `project/<folder>`.
+
+### Desktop and Chromebook
+
+The manifest makes touch and emulated touch optional. The activity keeps its WebView across window size and keyboard changes. On PC, desk-mode and non-touch devices the native import bar stays visible. With an exposed hardware keyboard it also appears in multi-window mode or at a width of 960 dp or more. Click **Импорт ZIP** or press **Ctrl+O** to open the picker. A drop onto the bar accepts one ZIP content URI, releases the temporary grant after import, and uses the same size limit and validation as the picker. No filesystem access is granted to the WebView.
+
+To check keyboard and mouse import, install the smoke APK on a fresh Android 14 desktop emulator with a hardware keyboard and a DocumentsUI picker. Grant notification permission first, then run `python3 tests/android_desktop.py emulator-5576` from the repository root with the emulator's serial. The test enters a draft, opens the picker with Ctrl+O and the mouse, and checks the draft after each cancellation.
 
 For an aligned unsigned development APK (not directly installable until signed):
 

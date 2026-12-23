@@ -2,7 +2,10 @@ package dev.coddy.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.content.pm.PackageManager;
 import java.io.InputStream;
 import java.io.File;
@@ -13,6 +16,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.DragAndDropPermissions;
+import android.view.DragEvent;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -32,7 +39,8 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -53,7 +61,8 @@ public final class MainActivity extends Activity {
     private volatile boolean activityDestroyed;
     private volatile String origin;
     private WebView webView;
-    private FrameLayout container;
+    private LinearLayout container;
+    private LinearLayout importBar;
     private boolean visible;
     private boolean wasActive;
     private boolean coreStarted;
@@ -86,7 +95,8 @@ public final class MainActivity extends Activity {
         configureWindow();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
-        container = new FrameLayout(this);
+        container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
         container.setBackgroundColor(BACKGROUND);
         container.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
@@ -171,19 +181,105 @@ public final class MainActivity extends Activity {
                         CookieManager.getInstance().flush();
                         webView = new WebView(MainActivity.this);
                         configureWebView(webView);
-                        webView.setOnLongClickListener(v -> {
-                            new AlertDialog.Builder(MainActivity.this).setItems(new String[]{"Import project ZIP"}, (dialog, which) -> {
-                                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE);
-                                startActivityForResult(picker, IMPORT_REQUEST);
-                            }).setNegativeButton("Cancel", null).show();
-                            return true;
-                        });
                         container.removeAllViews();
-                        container.addView(webView, new FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                        importBar = createImportBar();
+                        container.addView(importBar, ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT);
+                        container.addView(webView, new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+                        updateInputMode(getResources().getConfiguration());
                         webView.loadUrl(url + "?lang=ru");
                     }
                 });
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (webView != null) updateInputMode(config);
+    }
+
+    private void updateInputMode(Configuration config) {
+        boolean desktop = getPackageManager().hasSystemFeature(PackageManager.FEATURE_PC)
+                || config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH
+                || (config.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK
+                || (config.keyboard == Configuration.KEYBOARD_QWERTY
+                    && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+                    && (config.screenWidthDp >= 960 || isInMultiWindowMode()));
+        importBar.setVisibility(desktop ? View.VISIBLE : View.GONE);
+        // On desktop, keep WebView's text selection and context menu intact.
+        webView.setOnLongClickListener(desktop ? null : v -> {
+            new AlertDialog.Builder(this).setItems(new String[]{"Import project ZIP"},
+                    (dialog, which) -> pickZip()).setNegativeButton("Cancel", null).show();
+            return true;
+        });
+    }
+
+    private LinearLayout createImportBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        Button open = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        open.setAllCaps(false);
+        open.setTextColor(Color.rgb(255, 186, 131));
+        open.setText("Импорт ZIP    Ctrl+O");
+        open.setOnClickListener(v -> pickZip());
+        bar.addView(open);
+        TextView hint = new TextView(this);
+        hint.setText("Перетащите ZIP на эту панель");
+        hint.setSingleLine();
+        hint.setTextColor(Color.rgb(187, 188, 214));
+        bar.addView(hint);
+        bar.setOnDragListener(this::handleZipDrag);
+        return bar;
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (webView != null && event.getKeyCode() == KeyEvent.KEYCODE_O
+                && event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) pickZip();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void pickZip() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip")
+                .addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(picker, IMPORT_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            importMessage("Нет приложения для выбора файлов");
+        }
+    }
+
+    private boolean handleZipDrag(View bar, DragEvent event) {
+        switch (event.getAction()) {
+            case DragEvent.ACTION_DRAG_STARTED:
+                return event.getClipDescription() != null
+                        && (event.getClipDescription().hasMimeType("application/zip")
+                        || event.getClipDescription().hasMimeType("application/x-zip-compressed"));
+            case DragEvent.ACTION_DRAG_ENTERED:
+                bar.setBackgroundColor(Color.DKGRAY);
+                break;
+            case DragEvent.ACTION_DRAG_EXITED:
+            case DragEvent.ACTION_DRAG_ENDED:
+                bar.setBackgroundColor(Color.TRANSPARENT);
+                break;
+            case DragEvent.ACTION_DROP:
+                ClipData clip = event.getClipData();
+                Uri uri = clip != null && clip.getItemCount() == 1 ? clip.getItemAt(0).getUri() : null;
+                if (uri == null || !"content".equals(uri.getScheme())) {
+                    importMessage("Перетащите один ZIP-архив");
+                    return false;
+                }
+                DragAndDropPermissions grant = requestDragAndDropPermissions(event);
+                if (grant == null) {
+                    importMessage("Нет доступа к архиву. Выберите его через Ctrl+O.");
+                    return false;
+                }
+                importZip(uri, grant);
+                break;
+        }
+        return true;
     }
 
     private void configureWindow() {
@@ -311,7 +407,14 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != IMPORT_REQUEST || resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        Uri uri = data.getData();
+        importZip(data.getData(), null);
+    }
+
+    private void importMessage(String message) {
+        if (!activityDestroyed) new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show();
+    }
+
+    private void importZip(Uri uri, DragAndDropPermissions grant) {
         worker.execute(() -> {
             File file = null;
             String message;
@@ -336,9 +439,12 @@ public final class MainActivity extends Activity {
                 if (!folder.matches("import-[A-Za-z0-9._-]+")) throw new java.io.IOException("Invalid import response");
                 message = "Imported to project/" + folder;
             } catch (Exception e) { message = "Import failed: " + (e.getMessage() == null ? "unknown error" : e.getMessage()); }
-            finally { if (file != null && file.exists() && !file.delete()) file.deleteOnExit(); }
+            finally {
+                if (grant != null) grant.release();
+                if (file != null && file.exists() && !file.delete()) file.deleteOnExit();
+            }
             final String result = message;
-            mainHandler.post(() -> { if (!activityDestroyed) new AlertDialog.Builder(this).setMessage(result).setPositiveButton("OK", null).show(); });
+            mainHandler.post(() -> importMessage(result));
         });
     }
 
