@@ -1,0 +1,58 @@
+name: Sign Android upload bundle
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published mobile release tag (X.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: play-upload-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.repository == 'coddy-project/coddy-mobile' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: play-upload
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the original Android build, both revisions and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
+          curl --fail --location --retry 3 -o "$BUNDLETOOL_JAR" \
+            https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar
+          export GIT_DIR="$GITHUB_WORKSPACE/.git"
+          mkdir "$RUNNER_TEMP/play"
+          cd "$RUNNER_TEMP/play"
+          python3 "$GITHUB_WORKSPACE/scripts/play_upload.py" prepare "$TAG"
+      - name: Sign or verify the upload bundle
+        env:
+          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
+        run: |
+          cd "$RUNNER_TEMP/play"
+          "$GITHUB_WORKSPACE/android/sign-upload.sh"
+      - name: Validate and attach the signed AAB and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/play"
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle=signed.aab
+          python3 "$GITHUB_WORKSPACE/scripts/play_upload.py" publish "$TAG"

@@ -63,7 +63,7 @@ jobs:
 
       - name: Check release invariants
         if: matrix.platform == 'android'
-        run: python3 -B -m unittest discover -s tests -p test_release.py
+        run: python3 -B -m unittest discover -s tests -p 'test_*.py'
 
       - name: Set package versions for a tagged build
         if: inputs.release_tag != ''
