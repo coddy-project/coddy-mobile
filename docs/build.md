@@ -13,6 +13,8 @@ export CODDY_AGENT=/absolute/path/to/coddy-agent
 
 The test target runs the mobile Go tests with the race detector and `http,ui,browser` tags. Each default invocation stages a fresh copy under `build/source.*`. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
 
+Before Go embeds `styles.css`, `stage.sh` runs `webview-css.mjs` and checks the permission card styles. Android WebView 113 can lose the color in borders and shadows that use `color-mix()` with a variable. The build moves each affected value into a local CSS variable so WebView resolves it before parsing the shorthand. Re-stage after changing this step.
+
 ## Android
 
 On Linux x86_64, install a Java runtime with compiler support, Android SDK platform 36, build tools and NDK r27d (`27.3.13750724`). The scripts do not install SDK components. Set `ANDROID_HOME` and build both supported native ABIs before packaging the host.

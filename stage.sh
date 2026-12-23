@@ -25,11 +25,14 @@ git -C "$agent" archive "$revision" go.mod go.sum internal external sdk docs | t
 git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-logo-mark-flat-alert.svg,favicon-32.png,favicon.ico,apple-touch-icon.png} | tar -xf - -C "$stage"
 (cd "$stage" && patch -p1 -F0 -f >&2) < mobile.patch
 cp tests/mobilePicker.test.tsx "$stage/external/ui/src/ui/onboarding/"
+cp webview-css.mjs tests/webview-css.test.mjs "$stage/external/ui/"
 (
     cd "$stage/external/ui"
     npm ci --no-fund --no-audit
     npm test -- src/ui/onboarding/mobilePicker.test.tsx
     npm run build:go
+    node webview-css.mjs
+    node webview-css.test.mjs styles.css
     rm -rf node_modules dist
 ) >&2
 cp -R engine "$stage/mobileprobe"
