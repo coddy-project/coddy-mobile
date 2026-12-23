@@ -21,13 +21,15 @@ REQUIRE_16K=${REQUIRE_16K:-1}
 SMOKE=${SMOKE:-0}
 BUILD_FORMAT=${BUILD_FORMAT:-apk}
 [[ $BUILD_FORMAT == apk || $BUILD_FORMAT == aab ]] || fail "BUILD_FORMAT must be apk or aab"
-if [[ $BUILD_FORMAT == aab ]]; then
-    [[ $SMOKE == 0 ]] || fail "SMOKE is forbidden for AAB"
-    [[ $REQUIRE_16K == 1 ]] || fail "AAB requires 16 KiB-compatible libraries"
+if [[ -n ${VERSION_NAME:-} || -n ${VERSION_CODE:-} || $BUILD_FORMAT == aab ]]; then
+    [[ ${VERSION_NAME:-} =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "VERSION_NAME must be X.Y.Z"
     [[ ${VERSION_CODE:-} =~ ^[1-9][0-9]*$ ]] || fail "VERSION_CODE must be a positive integer"
     (( ${#VERSION_CODE} <= 10 )) || fail "VERSION_CODE exceeds Play limit"
     (( VERSION_CODE <= 2100000000 )) || fail "VERSION_CODE exceeds Play limit"
-    [[ -n ${VERSION_NAME:-} ]] || fail "VERSION_NAME is required"
+fi
+if [[ $BUILD_FORMAT == aab ]]; then
+    [[ $SMOKE == 0 ]] || fail "SMOKE is forbidden for AAB"
+    [[ $REQUIRE_16K == 1 ]] || fail "AAB requires 16 KiB-compatible libraries"
     [[ ${SIGNING:-} == unsigned || ${SIGNING:-} == upload ]] || fail "AAB requires explicit SIGNING=unsigned or SIGNING=upload"
     [[ -f ${BUNDLETOOL_JAR:-} ]] || fail "BUNDLETOOL_JAR must point to bundletool jar"
 fi
@@ -141,7 +143,7 @@ printf '%s\n' "[1/6] Compiling resources and linking manifest"
 "$AAPT2" compile --dir "$SCRIPT_DIR/res" -o "$WORK_DIR/resources.zip"
 LINK_OPTIONS=(--debug-mode)
 LINK_MANIFEST=$SCRIPT_DIR/AndroidManifest.xml
-if [[ $BUILD_FORMAT == aab ]]; then
+if [[ -n ${VERSION_NAME:-} ]]; then
     LINK_MANIFEST=$WORK_DIR/AndroidManifest.xml
     python3 - "$SCRIPT_DIR/AndroidManifest.xml" "$LINK_MANIFEST" "$VERSION_CODE" "$VERSION_NAME" <<'PYXML'
 import sys
@@ -153,8 +155,9 @@ tree.getroot().set(ns + 'versionCode', sys.argv[3])
 tree.getroot().set(ns + 'versionName', sys.argv[4])
 tree.write(sys.argv[2], encoding='utf-8', xml_declaration=True)
 PYXML
-    LINK_OPTIONS=(--proto-format)
+    LINK_OPTIONS=()
 fi
+if [[ $BUILD_FORMAT == aab ]]; then LINK_OPTIONS=(--proto-format); fi
 "$AAPT2" link \
     -o "$WORK_DIR/base.apk" \
     -I "$ANDROID_JAR" \

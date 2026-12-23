@@ -1,6 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ -n ${VERSION_NAME:-} && ! $VERSION_NAME =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo 'VERSION_NAME must be X.Y.Z' >&2; exit 2
+fi
+set_version() {
+  if [[ -n ${VERSION_NAME:-} ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION_NAME" "$1"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION_NAME" "$1"
+  fi
+}
 platform=${1:-iphonesimulator}
 case "$platform" in
   iphonesimulator) target=arm64-apple-ios17.0-simulator ;;
@@ -16,6 +25,7 @@ app="build/$platform/Coddy.app"
 rm -rf "$app"
 mkdir -p "$app"
 cp Info.plist "$app/Info.plist"
+set_version "$app/Info.plist"
 cp icons/AppIcon60x60@{2,3}x.png "$app/"
 
 # Optional status widget. CODDY_WIDGET_GROUP enables it and names the app
@@ -52,6 +62,7 @@ if [[ -n "$widget_group" ]]; then
   appex="$app/PlugIns/CoddyStatusWidget.appex"
   mkdir -p "$appex"
   cp widget/Info.plist "$appex/Info.plist"
+  set_version "$appex/Info.plist"
   xcrun --sdk "$platform" swiftc -parse-as-library -application-extension -target "$target" -sdk "$sdk" \
     widget/StatusWidget.swift "$generated" -o "$appex/CoddyStatusWidget" \
     -framework Foundation -framework WidgetKit -framework SwiftUI \

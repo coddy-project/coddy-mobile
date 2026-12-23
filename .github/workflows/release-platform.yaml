@@ -1,0 +1,58 @@
+# Each platform can publish without waiting for the other runner pool.
+name: Release one mobile platform
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+      code:
+        required: true
+        type: string
+      mobile:
+        required: true
+        type: string
+      agent:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    uses: ./.github/workflows/build.yaml
+    with:
+      agent_sha: ${{ inputs.agent }}
+      mobile_sha: ${{ inputs.mobile }}
+      release_platform: ${{ inputs.platform }}
+      release_tag: ${{ inputs.tag }}
+      version_code: ${{ inputs.code }}
+
+  publish:
+    needs: compile
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.mobile }}
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.compile.outputs.artifact_id }}
+          merge-multiple: true
+          path: artifact
+      - name: Attach packages to the matching mobile release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PLATFORM: ${{ inputs.platform }}
+          MOBILE: ${{ inputs.mobile }}
+          AGENT: ${{ inputs.agent }}
+        run: python3 scripts/release.py publish "$TAG" "$PLATFORM" "$MOBILE" "$AGENT"
