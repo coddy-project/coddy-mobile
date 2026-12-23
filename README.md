@@ -26,7 +26,7 @@ The screenshots show the Russian UI. The file examples use a scripted test provi
 
 ## Try it
 
-1. Download a build from [GitHub Actions](https://github.com/coddy-project/coddy-mobile/actions/workflows/build.yaml) after a successful run, or [build it locally](docs/build.md). Device packages need signing. The arm64 simulator app runs on Apple Silicon only.
+1. Download the [mobile release](https://github.com/coddy-project/coddy-mobile/releases) with the same version as Coddy Agent, use a [CI build](https://github.com/coddy-project/coddy-mobile/actions/workflows/build.yaml), or [build it locally](docs/build.md). Device packages need signing. The arm64 simulator app runs on Apple Silicon only.
 2. Review the [privacy policy](https://coddy.dev/privacy/mobile/) and decide whether to allow provider requests. To connect, choose NeuralDeep, OpenCode, OpenAI or Anthropic, enter an API key and check the selected model. Ask `Read README.md` to inspect the sample project.
 3. To import your own ZIP, long-press the page on Android or the app icon on iPhone. Each archive becomes a new directory in the same private workspace. Keep the original: the app has no project export yet.
 
@@ -53,6 +53,6 @@ SOURCE=$(./stage.sh) && export SOURCE
 ## Documentation
 
 - [Guide index](docs/README.md) - setup, storage, imports and platform limits;
-- [Continuous integration](docs/ci.md) - build the exact agent commit sent by `coddy-agent` on a push to `main`;
+- [Builds and releases](docs/ci.md) - follow Coddy Agent release tags and verify the source revisions;
 - [Android App Bundle](docs/android-release.md) and [Play review checklist](docs/play-review.md) - sign, validate and test a release;
 - [App Store and Google Play](docs/stores.md) - prepare signed releases and plan the first review.
