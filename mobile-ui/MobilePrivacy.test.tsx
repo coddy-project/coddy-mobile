@@ -19,7 +19,7 @@ function start(accepted = false) {
   const api = vi.fn(async (_: string, init?: RequestInit) => {
     if (init?.method === "PUT")
       accepted = JSON.parse(String(init.body)).accepted;
-    return Response.json({ accepted, version: 1, demo: false });
+    return Response.json({ accepted, version: 2, demo: false });
   });
   vi.stubGlobal("fetch", api);
   render(
@@ -41,7 +41,7 @@ test("no provider UI or write until explicit opt-in, refusal stays local", async
     "/coddy/mobile/consent",
     expect.objectContaining({
       method: "PUT",
-      body: JSON.stringify({ accepted: true, version: 1 }),
+      body: JSON.stringify({ accepted: true, version: 2 }),
     }),
   );
 });
@@ -57,7 +57,7 @@ test("opens the offline policy and can withdraw a saved decision from settings",
     "/coddy/mobile/consent",
     expect.objectContaining({
       method: "PUT",
-      body: JSON.stringify({ accepted: false, version: 1 }),
+      body: JSON.stringify({ accepted: false, version: 2 }),
     }),
   );
 });

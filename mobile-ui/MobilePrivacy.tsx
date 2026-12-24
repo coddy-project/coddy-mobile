@@ -7,7 +7,7 @@ const copy = {
   en: {
     title: "Share data with your AI provider?",
     provider:
-      "Coddy Mobile sends your API key over HTTPS to the provider you select (OpenAI, Anthropic, NeuralDeep or OpenCode). Looking up models can send your key before the first message.",
+      "Coddy connects to the provider you choose. Signing in or listing models can send credentials before your first message. Check the provider address before connecting.",
     context:
       "To answer your requests, the provider receives your messages, chat history and tool results. These can include source code, images and entire files from imported projects. The provider can see your IP address and may retain requests under its own policy.",
     settings:
@@ -28,7 +28,7 @@ const copy = {
   ru: {
     title: "Разрешить передачу данных ИИ-провайдеру?",
     provider:
-      "Coddy Mobile отправляет Ваш API-ключ по HTTPS выбранному провайдеру (OpenAI, Anthropic, NeuralDeep или OpenCode). Ключ может уйти уже при загрузке списка моделей, до первого сообщения.",
+      "При входе или загрузке списка моделей Coddy может отправить ключ или токен выбранному провайдеру ещё до первого сообщения. Проверьте адрес провайдера перед подключением.",
     context:
       "Для ответа провайдер получает Ваши сообщения, историю чата и результаты работы инструментов. В них могут быть исходный код, изображения и целые файлы из импортированных проектов. Провайдер видит Ваш IP-адрес и может хранить запросы по своим правилам.",
     settings:
@@ -68,13 +68,13 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
           : {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ accepted, version: 1 }),
+              body: JSON.stringify({ accepted, version: 2 }),
             }),
       });
       if (!response.ok) throw new Error("Consent request failed");
       const result = await response.json();
       if (
-        result.version !== 1 ||
+        result.version !== 2 ||
         typeof result.accepted !== "boolean" ||
         (accepted !== undefined && accepted !== result.accepted)
       )

@@ -10,8 +10,23 @@ fi
 src=${SOURCE:-$(./stage.sh)}
 cd "$src"
 export CGO_ENABLED=1
+tags=http,ui,browser
+pkg=./mobileprobe
+if [[ -f cmd/coddy/stock.go ]]; then
+    [[ ${SMOKE:-0} != 1 ]] || { echo "Smoke builds require a prototype stage" >&2; exit 1; }
+    tags=http,ui,scheduler,memory,gateway,swarm,metrics,browser,desktop,computeruse
+    pkg=./cmd/coddy
+elif [[ ${1:-test} == android && ${SMOKE:-0} != 1 ]]; then
+    echo 'Android requires a stock stage. Run stage.sh again.' >&2
+    exit 1
+fi
 case ${1:-test} in
-  test) go test -tags=http,ui,browser -race ./mobileprobe ;;
+  test)
+    if [[ $pkg == ./cmd/coddy ]]; then
+      go test -tags="$tags" -race ./cmd/coddy -run 'TestAndroidStock|TestMigrateMobile|TestProviderConsentRequiresFreshDecision'
+    else
+      go test -tags="$tags" -race "$pkg"
+    fi ;;
   android)
     ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:-$HOME/Android/Sdk}/ndk/27.3.13750724}
     export GOOS=android
@@ -21,7 +36,7 @@ case ${1:-test} in
         x86_64) export GOARCH=amd64; target=x86_64 ;;
       esac
       export CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${target}-linux-android26-clang"
-      go build -tags=http,ui,browser -trimpath -ldflags="-extldflags=-Wl,--build-id=sha1,-z,max-page-size=16384 $version_ldflag" -buildmode=c-shared -o "$base/android/$abi/libcoddy.so" ./mobileprobe
+      go build -tags="$tags" -trimpath -ldflags="-extldflags=-Wl,--build-id=sha1,-z,max-page-size=16384 $version_ldflag" -buildmode=c-shared -o "$base/android/$abi/libcoddy.so" "$pkg"
     done ;;
   iphoneos|iphonesimulator)
     export GOOS=ios GOARCH=arm64 DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}

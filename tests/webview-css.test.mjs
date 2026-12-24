@@ -18,3 +18,10 @@ test('Android WebView keeps the permission shadow and preview border colors', ()
     assert.match(rule, /color-mix\(in srgb,var\(--/);
   }
 });
+
+test('the provider picker has no viewport or panel frame', () => {
+  for (const selector of ['.provider-picker-host .backdrop', '.provider-picker-panel']) {
+    const rule = css.split(`${selector}{`)[1]?.split('}')[0];
+    assert.match(rule, /(?:^|;)border:\s*(?:0|none)(?:;|$)/, selector);
+  }
+});

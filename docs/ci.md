@@ -6,7 +6,7 @@
 gh workflow run build.yaml --repo coddy-project/coddy-mobile --ref main -f agent_sha="$sha"
 ```
 
-Each job fetches the complete `main` history from the fixed public origin `coddy-project/coddy-agent`. It rejects invalid IDs, non-commit objects, and commits not reachable from the fetched `main`, then checks out the selected commit detached before building. It never substitutes the latest agent `main` for the requested commit. The mobile patch and toolchain must still be compatible with the selected revision; the build fails if the patch no longer applies. For local builds, `CODDY_AGENT_SHA` selects a commit from the local `CODDY_AGENT` clone, and `./stage.sh --print-revision` prints the selection without staging. The upstream ancestry check is enforced by CI, not by the offline staging script.
+Each job fetches the complete `main` history from the fixed public origin `coddy-project/coddy-agent`. It rejects invalid IDs, non-commit objects, and commits not reachable from the fetched `main`, then checks out the selected commit detached before building. It never substitutes the latest agent `main` for the requested commit. The selected profile overlays and toolchain must be compatible with the selected revision; staging fails if a required patch no longer applies. For local builds, `CODDY_AGENT_SHA` selects a commit from the local `CODDY_AGENT` clone, and `./stage.sh --print-revision` prints the selection without staging. The upstream ancestry check is enforced by CI, not by the offline staging script.
 
 ## Releases from Coddy Agent
 

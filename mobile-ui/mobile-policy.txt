@@ -4,7 +4,7 @@ This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the 
 
 ## Connecting a provider
 
-You enter an API key for OpenAI, Anthropic, NeuralDeep or OpenCode. Coddy uses the key to authenticate HTTPS requests to that provider and asks for your consent before the first request, whether it lists available models or sends a turn. Looking up available models can send your key before you send your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent to stop future requests. Withdrawal does not change records the provider already holds, and it does not affect reports you send voluntarily.
+You select a provider and may enter a key or sign in. Check the endpoint, especially for custom servers. Coddy uses your credentials to authenticate provider requests and asks for your consent before the first request, whether it lists available models or sends a turn. Looking up available models can send your key before you send your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent to stop future requests. Withdrawal does not change records the provider already holds, and it does not affect reports you send voluntarily.
 
 ## Projects and conversations
 
@@ -16,7 +16,7 @@ Only use files you have permission to share. Keep passwords, private keys and co
 
 ## Device storage and notifications
 
-Coddy encrypts provider settings, including API keys, using a key protected by Android Keystore or iOS Keychain. Project files and chat history are ordinary files in app-private storage. They do not have this additional layer of encryption.
+Android uses the standard Coddy configuration and account files in app-private storage. API keys may be stored in config.yaml. Upgrading imports the previous encrypted settings into this directory. The iOS prototype encrypts settings with a Keychain-protected key. Project files and chat history are ordinary files in app-private storage. They do not have this additional layer of encryption.
 
 If you enable notifications, the app can tell you when a task finishes or needs input. The status widget displays the last known task state. These notices do not include prompts or replies. Android can run a foreground service to monitor a task you started.
 

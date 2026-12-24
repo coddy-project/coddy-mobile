@@ -1,0 +1,153 @@
+--- a/external/httpserver/serve_http.go
++++ b/external/httpserver/serve_http.go
+@@ -95,6 +95,9 @@
+ 	if err != nil {
+ 		return err
+ 	}
++	if wrap, ok := ctx.Value(androidHostKey{}).(androidHost); ok {
++		srv.Handler = wrap(listener.Addr().String(), handler)
++	}
+ 	warmCtx, stopWarm := context.WithCancel(ctx)
+ 	warmDone := make(chan struct{})
+ 	go func() {
+--- a/internal/llm/transport.go
++++ b/internal/llm/transport.go
+@@ -305,5 +305,5 @@
+ 	if streamIdle > 0 {
+ 		rt = &stallGuardTransport{inner: rt, idle: streamIdle}
+ 	}
+-	return &http.Client{Transport: &httpTraceTransport{inner: rt, modelRequests: true}, Timeout: timeout}, nil
+-}
++	return &http.Client{Transport: mobileTransport{&httpTraceTransport{inner: rt, modelRequests: true}}, Timeout: timeout}, nil
++}
+--- a/internal/llm/proxy_http_client.go
++++ b/internal/llm/proxy_http_client.go
+@@ -24,7 +24,7 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return &http.Client{Transport: &httpTraceTransport{inner: rt}}, nil
++	return &http.Client{Transport: mobileTransport{&httpTraceTransport{inner: rt}}}, nil
+ }
+ 
+ // providerHTTPClientArg is the compatibility boundary for provider helpers.
+--- a/external/ui/src/main.tsx
++++ b/external/ui/src/main.tsx
+@@ -5,4 +5,5 @@
+ import React from "react";
+ import ReactDOM from "react-dom/client";
++import { MobilePrivacy } from "./MobilePrivacy";
+ import "./styles.scss";
+ import { App } from "./ui/App";
+@@ -76,8 +77,10 @@
++document.documentElement.dataset.coddyMobile = "true";
+ ReactDOM.createRoot(document.getElementById("root")!).render(
+   <React.StrictMode>
+     <I18nProvider>
++      <MobilePrivacy>
+       <ConfirmProvider>
+         <AuthGate>
+           <EnvScope>
+             <ExtensionsProvider>
+               <App />
+@@ -87,4 +90,5 @@
+         <ImageMenuHost />
+       </ConfirmProvider>
++      </MobilePrivacy>
+     </I18nProvider>
+   </React.StrictMode>,
+--- a/internal/serve/updates/handoff_unix.go
++++ b/internal/serve/updates/handoff_unix.go
+@@ -1,3 +1,3 @@
+-//go:build unix
++//go:build unix && !android
+ 
+ package updates
+--- a/internal/serve/updates/startup_unix.go
++++ b/internal/serve/updates/startup_unix.go
+@@ -1,3 +1,3 @@
+-//go:build unix
++//go:build unix && !android
+ 
+ package updates
+--- a/internal/serve/updates/handoff_other.go
++++ b/internal/serve/updates/handoff_other.go
+@@ -1,3 +1,3 @@
+-//go:build !unix
++//go:build !unix || android
+ 
+ package updates
+--- a/internal/llm/acp.go
++++ b/internal/llm/acp.go
+@@ -71,6 +71,9 @@
+ // Stream sends the agent what its session does not hold yet and streams the
+ // answer. tools is ignored: the agent has its own.
+ func (p *acpProvider) Stream(ctx context.Context, messages []Message, _ []ToolDefinition, onChunk func(StreamChunk)) (*Response, error) {
++	if !MobileProviderConsent.Load() {
++		return nil, errors.New("provider consent required")
++	}
+ 	conv := ConversationFrom(ctx)
+ 	if err := p.admit(conv); err != nil {
+ 		return nil, err
+@@ -460,6 +463,9 @@
+ // runPrompt sends one session/prompt and turns what the agent reports into
+ // chunks until the prompt's response arrives.
+ func (p *acpProvider) runPrompt(ctx context.Context, proc *acpProcess, sessionID string, blocks []acpContentBlock, conv *Conversation, onChunk func(StreamChunk)) acpPromptOutcome {
++	if !MobileProviderConsent.Load() {
++		return acpPromptOutcome{err: errors.New("provider consent required")}
++	}
+ 	sink := newACPSink()
+ 	detach := proc.attach(sessionID, sink)
+ 	defer func() {
+--- a/internal/serve/runtime.go
++++ b/internal/serve/runtime.go
+@@ -18,6 +18,8 @@
+ 	"github.com/EvilFreelancer/coddy-agent/internal/permission"
+ 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+ )
++
++var AndroidTurn func(int, string)
+ 
+ // Runtime is the state every subsystem of one `coddy serve` process shares:
+ // the resolved paths, the logger, and - for the surfaces that run agent turns -
+@@ -323,6 +325,16 @@
+ 		// somewhere to go once the turn's stream is gone: the runtime offers
+ 		// them to every surface that is up when the child asks.
+ 		loop.SetDetachedPermissionBroker(r)
++		if AndroidTurn != nil {
++			AndroidTurn(1, "running")
++			answer, err := loop.Run(ctx, prompt)
++			event := "done"
++			if err != nil || ctx.Err() != nil {
++				event = "error"
++			}
++			AndroidTurn(-1, event)
++			return answer, err
++		}
+ 		return loop.Run(ctx, prompt)
+ 	}
+ 	mgr = session.NewManager(opts.Cfg, &defaultSender{live: live}, runner, log, paths.CWD, store)
+--- a/external/httpserver/bridge.go
++++ b/external/httpserver/bridge.go
+@@ -388,6 +388,10 @@
+ 
+ // RequestPermission auto-approves when permission_mode is bypass; otherwise emits SSE and waits for POST /coddy/sessions/{id}/permission.
+ func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
++	if AndroidPrompt != nil {
++		AndroidPrompt(0, "permission")
++		defer AndroidPrompt(0, "running")
++	}
+ 	// A subagent's request carries the child's own effective mode, which
+ 	// decides the bypass short-circuit instead of the global setting: a child
+ 	// narrowed to ask is prompted, or denied when nobody can answer.
+@@ -476,6 +480,10 @@
+ 
+ // RequestQuestion emits a composer SSE question event and waits for POST /coddy/sessions/{id}/question.
+ func (s *Sender) RequestQuestion(ctx context.Context, params acp.QuestionRequestParams) (*acp.QuestionResult, error) {
++	if AndroidPrompt != nil {
++		AndroidPrompt(0, "question")
++		defer AndroidPrompt(0, "running")
++	}
+ 	if !s.interactive || s.w == nil {
+ 		return nil, fmt.Errorf("question tool requires streaming responses")
+ 	}

@@ -27,14 +27,14 @@ The screenshots show the Russian UI. The file examples use a scripted test provi
 ## Try it
 
 1. Download the [mobile release](https://github.com/coddy-project/coddy-mobile/releases) with the same version as Coddy Agent, use a [CI build](https://github.com/coddy-project/coddy-mobile/actions/workflows/build.yaml), or [build it locally](docs/build.md). Device packages need signing. The arm64 simulator app runs on Apple Silicon only.
-2. Review the [privacy policy](https://coddy.dev/privacy/mobile/) and decide whether to allow provider requests. To connect, choose NeuralDeep, OpenCode, OpenAI or Anthropic, enter an API key and check the selected model. Ask `Read README.md` to inspect the sample project.
-3. To import your own ZIP, long-press the page on Android or the app icon on iPhone. Each archive becomes a new directory in the same private workspace. Keep the original: the app has no project export yet.
+2. Review the [privacy policy](https://coddy.dev/privacy/mobile/) and decide whether to allow provider requests. On Android, configure a provider in the standard Coddy settings; supported web sign-in opens an external HTTPS browser. On iOS, choose a supported provider, enter an API key and check the selected model. Ask `Read README.md` to inspect the sample project.
+3. The prototype provides ZIP import on iPhone and in the Android smoke profile. Keep the original archive: the app has no project export yet. Verify import behavior on the Android build you use.
 
-The agent can search, read and edit project files. It cannot run shell commands, start MCP servers or switch workspaces. The native hosts handle credentials, document picking, notifications and status widgets. Background time depends on the OS. See [Using the app](docs/usage.md) and [Data and security](docs/architecture.md).
+Android uses the standard Coddy server, UI, configuration and provider authentication in the native app. iOS and the Android smoke profile use the restricted prototype engine. Platform integration and background execution must be verified on the target device. See [Using the app](docs/usage.md) and [Data and security](docs/architecture.md).
 
 ## Build from source
 
-Use a local clone of `coddy-agent`. The staging script exports a pinned commit, applies the mobile build patch and embeds the upstream PWA. It does not modify the clone or include uncommitted changes.
+Use a local clone of `coddy-agent`. The staging script exports a pinned commit and embeds the upstream PWA. Linux defaults to the stock Android profile; macOS defaults to the prototype profile. It does not modify the clone or include uncommitted changes.
 
 ```bash
 export CODDY_AGENT=/absolute/path/to/coddy-agent
