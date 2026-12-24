@@ -1,10 +1,11 @@
-"""Save the verified signing workflow bundle as a Google Play Internal testing draft."""
+"""Roll out the verified signing workflow bundle to Google Play Internal testing."""
 import hashlib
 import http.client
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from play_upload import verify_digest
@@ -14,7 +15,8 @@ HOST = 'androidpublisher.googleapis.com'
 APP = '/androidpublisher/v3/applications/dev.coddy.mobile'
 EDITS = APP + '/edits'
 TRACK = 'internal'
-COMMIT = ':commit?changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW'
+PUBLISHED = 'RELEASE_LIFECYCLE_STATE_PUBLISHED'
+COMMIT = ':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW'
 
 
 def bundle_details(tag, digest):
@@ -28,6 +30,26 @@ def fetch(tag, digest):
     path, _ = bundle_details(tag, digest)
     run('gh', 'release', 'download', '--repo', MOBILE, '--pattern', path.name, '--', tag)
     verify_digest(path, 'sha256:' + digest)
+
+
+def error_detail(raw, token):
+    # Only include Play's diagnostic fields, never headers, metadata or a raw body.
+    try:
+        body = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return ''
+    error = body.get('error') if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return ''
+    parts = [error.get('status')]
+    for key in ('details', 'errors'):
+        items = error.get(key)
+        if isinstance(items, list):
+            parts.extend(item.get('reason') for item in items if isinstance(item, dict))
+    parts.append(error.get('message'))
+    text = ' '.join(part for part in parts if isinstance(part, str)).replace(token, '[redacted]')
+    text = re.sub(r'(?i)bearer\s+\S+|https?://\S+|[\w.+-]+@[\w.-]+', '[redacted]', text)
+    return ' '.join(text.split())[:500]
 
 
 def request(token, method, path, *, data=None, media=None):
@@ -45,7 +67,8 @@ def request(token, method, path, *, data=None, media=None):
         conn.request(method, path, body=body, headers=headers)
         with conn.getresponse() as response:
             if not 200 <= response.status < 300:
-                raise ValueError(f'Google Play {method} {path}: HTTP {response.status}')
+                detail = error_detail(response.read(16384), token)
+                raise ValueError(f'Google Play {method} {path}: HTTP {response.status} {detail}'.rstrip())
             raw = response.read()
         if method == 'DELETE' and not raw:
             return {}
@@ -64,50 +87,58 @@ def objects(response, field):
     return values
 
 
+def release_states(api):
+    summaries = objects(api('GET', f'{APP}/tracks/{TRACK}/releases'), 'releases')
+    if len(summaries) >= 20:
+        raise ValueError('Internal testing release summary may be truncated')
+    states = {}
+    for release in summaries:
+        codes = [item.get('versionCode') for item in objects(release, 'activeArtifacts')]
+        state = release.get('releaseLifecycleState')
+        if release.get('track') != TRACK or not codes or not isinstance(state, str):
+            raise ValueError('Unexpected Internal testing release summary')
+        for value in codes:
+            if type(value) is not int or value <= 0 or value in states:
+                raise ValueError('Unexpected Internal testing artifact')
+            states[value] = state
+    return states
+
+
 def internal_track(api, edit, code):
     available = objects(api('GET', f'{edit}/tracks'), 'tracks')
     candidates = [track for track in available if track.get('track') in {TRACK, 'qa'}]
     if len(candidates) != 1 or candidates[0]['track'] != TRACK:
         raise ValueError('Internal testing track absent or ambiguous (internal/qa)')
-    state = candidates[0]
-    name = state['track']
-    completed, drafts = [], []
-    for release in objects(state, 'releases'):
+    active = set()
+    for release in objects(candidates[0], 'releases'):
+        if release.get('status') != 'completed':
+            raise ValueError('Internal testing has an existing draft or staged release; refusing to change it')
         codes = release.get('versionCodes')
         if not isinstance(codes, list) or not codes or not all(
                 isinstance(value, str) and re.fullmatch('[1-9][0-9]{0,9}', value) for value in codes):
             raise ValueError('Unexpected Internal testing release version codes')
-        if release.get('status') == 'completed':
-            if code <= max(map(int, codes)):
-                raise ValueError('Requested version must be newer than completed Internal testing releases')
-            completed.append(release)
-        elif release.get('status') == 'draft' and codes == [str(code)]:
-            drafts.append(release)
-        else:
-            raise ValueError('Internal testing has an existing draft or staged release; refusing to change it')
+        active.update(map(int, codes))
+    if active and code < max(active):
+        raise ValueError('Requested version must be newer than completed Internal testing releases')
+    # The edit snapshot may omit a pending release created in Play Console.
+    states = release_states(api)
+    if states != {value: PUBLISHED for value in active}:
+        raise ValueError('Internal testing has a pending or active release inconsistent with the edit')
+    print(f'Internal testing before rollout: published version codes {sorted(active)}')
+    return code in active
 
-    # The Edits resource describes its read results as active releases. Check
-    # release lifecycle state as well so pending Console releases block writes.
-    summaries = objects(api('GET', f'{APP}/tracks/{name}/releases'), 'releases')
-    if len(summaries) >= 20:
-        raise ValueError('Internal testing release summary may be truncated')
-    summary_drafts = 0
-    published_codes = {int(value) for item in completed for value in item['versionCodes']}
-    for release in summaries:
-        artifacts = objects(release, 'activeArtifacts')
-        codes = [item.get('versionCode') for item in artifacts]
-        if release.get('track') != name or not codes or not all(type(value) is int for value in codes):
-            raise ValueError('Unexpected Internal testing release summary')
-        lifecycle = release.get('releaseLifecycleState')
-        if lifecycle == 'RELEASE_LIFECYCLE_STATE_PUBLISHED' and set(codes) <= published_codes:
-            continue
-        if lifecycle == 'RELEASE_LIFECYCLE_STATE_DRAFT' and codes == [code]:
-            summary_drafts += 1
-        else:
-            raise ValueError('Internal testing has a pending or active release not safe to preserve')
-    if len(drafts) > 1 or summary_drafts > 1:
-        raise ValueError('Internal testing has multiple matching drafts; refusing to change them')
-    return name, completed, bool(drafts or summary_drafts)
+
+def confirm_publication(api, code):
+    for attempt in range(13):
+        if attempt:
+            time.sleep(10)
+        state = release_states(api).get(code)
+        if state == PUBLISHED:
+            return
+        if state:
+            break
+    raise ValueError(f'Play accepted the edit but publication of {code} is not confirmed '
+                     f'({state or "not listed"}); inspect Play Console before retrying')
 
 
 def deploy(tag, digest, token):
@@ -127,8 +158,8 @@ def deploy(tag, digest, token):
     edit = f'{EDITS}/{edit_id}'
     committing = False
     try:
-        name, completed, already_draft = internal_track(api, edit, code)
-        track = f'{edit}/tracks/{name}'
+        already_published = internal_track(api, edit, code)
+        track = f'{edit}/tracks/{TRACK}'
 
         def matches(item):
             return item.get('versionCode') == code and item.get('sha256') == digest
@@ -137,31 +168,31 @@ def deploy(tag, digest, token):
         existing = [item for item in bundles if item.get('versionCode') == code]
         if existing and (len(existing) != 1 or not matches(existing[0])):
             raise ValueError('Play already has this version code with a different or unknown SHA-256')
-        if already_draft:
+        if already_published:
             if not existing:
-                raise ValueError('Could not confirm the existing draft bundle SHA-256')
-            print(f'Internal testing already has the matching draft ({tag}, {code}, {digest})')
+                raise ValueError('Could not confirm the published bundle SHA-256')
+            print(f'Internal testing already PUBLISHED ({tag}, {code}, {digest})')
             return
         if not existing:
             uploaded = api('POST', f'/upload{edit}/bundles?uploadType=media', media=bundle)
             if not matches(uploaded):
                 raise ValueError('Play upload response did not match the signing SHA-256 and version code')
 
-        draft = {'name': tag, 'versionCodes': [str(code)], 'status': 'draft'}
-        desired = [*completed, draft]
-        updated = api('PUT', track, data={'track': name, 'releases': desired})
+        release = {'name': tag, 'versionCodes': [str(code)], 'status': 'completed'}
+        updated = api('PUT', track, data={'track': TRACK, 'releases': [release]})
         observed = objects(updated, 'releases')
-        if (updated.get('track') != name or len(observed) != len(desired)
-                or any(observed.count(release) != desired.count(release) for release in desired)):
-            raise ValueError('Play did not confirm the draft with completed releases preserved')
+        if (updated.get('track') != TRACK or len(observed) != 1
+                or any(observed[0].get(key) != value for key, value in release.items())):
+            raise ValueError('Play did not confirm the requested Internal testing rollout')
         committing = True
         try:
             committed = api('POST', edit + COMMIT)
             if committed.get('id') != edit_id:
                 raise ValueError('Unexpected committed edit ID')
         except (ValueError, OSError, http.client.HTTPException) as exc:
-            raise ValueError(f'Draft commit not confirmed; inspect Play Console before retrying: {exc}') from exc
-        print(f'Saved Internal testing draft ({tag}, {code}, {digest}); no rollout requested')
+            raise ValueError(f'Rollout commit not confirmed; inspect Play Console before retrying: {exc}') from exc
+        confirm_publication(api, code)
+        print(f'Internal testing PUBLISHED ({tag}, {code}, {digest})')
     finally:
         # Never touch the edit again after a commit attempt: its outcome may be unknown.
         if not committing:

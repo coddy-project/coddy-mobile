@@ -6,8 +6,8 @@ on:
         description: Published mobile release tag (X.Y.Z)
         required: true
         type: string
-      upload_internal_draft:
-        description: Also save a draft in Google Play Internal testing (does not roll out)
+      rollout_internal:
+        description: Roll out to Google Play Internal testing after signing
         default: true
         type: boolean
 
@@ -41,6 +41,7 @@ jobs:
           export BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
           curl --fail --location --retry 3 -o "$BUNDLETOOL_JAR" \
             https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar
+          echo "378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584  $BUNDLETOOL_JAR" | sha256sum --check
           export GIT_DIR="$GITHUB_WORKSPACE/.git"
           mkdir "$RUNNER_TEMP/play"
           cd "$RUNNER_TEMP/play"
@@ -66,10 +67,10 @@ jobs:
           digest=$(sha256sum "coddy-mobile-android-${TAG}.aab")
           printf 'aab_sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
 
-  internal-draft:
+  internal-rollout:
     needs: sign
     if: >-
-      needs.sign.result == 'success' && inputs.upload_internal_draft &&
+      needs.sign.result == 'success' && inputs.rollout_internal &&
       vars.PLAY_INTERNAL_ENABLED == 'true' &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       github.repository == 'coddy-project/coddy-mobile' &&
@@ -112,7 +113,7 @@ jobs:
           access_token_lifetime: 600s
           create_credentials_file: false
           export_environment_variables: false
-      - name: Save as an Internal testing draft only
+      - name: Publish to Internal testing and check the live release
         env:
           PLAY_ACCESS_TOKEN: ${{ steps.google-auth.outputs.access_token }}
         run: |

@@ -1,10 +1,9 @@
-# Google Play Internal testing drafts
+# Google Play Internal testing
 
-The existing [Android signing workflow](android-release.md) can also save a
-**draft** for `dev.coddy.mobile` in Play Console under **Testing > Internal
-testing**. It does not roll out to testers or modify any other track. The
-GitHub Release still receives the signed AAB and checksum regardless of whether
-Play deployment is enabled.
+When enabled, the [Android signing workflow](android-release.md) rolls out the
+signed AAB to all opted-in internal testers of `dev.coddy.mobile`. It does not
+require approval for each release. Closed testing and production stay manual.
+The signed AAB and checksum remain on GitHub if Play rejects a release.
 
 ## Configure Google Cloud
 
@@ -58,14 +57,14 @@ and grant **View app information (read-only)** and **Release apps to testing
 tracks** for `dev.coddy.mobile` only. Do not grant production permissions,
 account-wide access, or tester management. Google grants testing permissions
 across test tracks for the app, not for individual tracks or only for drafts;
-the protected workflow limits its own actions to Internal testing drafts.
+the workflow writes only to the `internal` track.
 
 ## Configure GitHub and run
 
 1. In `coddy-project/coddy-mobile`, create the environment `play-internal` under
    **Settings > Environments**. Restrict its deployment branches to `main` and
-   configure required reviewers with self-review and administrator bypass
-   disabled. Keep signing keys in the existing `play-upload` environment.
+   leave required reviewers off. Protect changes to the workflow on `main`.
+   Keep signing keys in the separate `play-upload` environment.
 2. In `play-internal`, add `PLAY_INTERNAL_WIF_PROVIDER` and
    `PLAY_INTERNAL_SERVICE_ACCOUNT` as environment variables using the values
    printed above. The provider path uses the numeric **Cloud project number**.
@@ -74,42 +73,33 @@ the protected workflow limits its own actions to Internal testing drafts.
    Removing it or setting it to `false` disables the Play job without disabling
    signing. Revoke the WIF binding or disable the provider for emergency access
    revocation; also cancel any running or waiting deployments.
-4. Run **Sign Android upload bundle** from `main` with the published `X.Y.Z`
-   release tag. The checkbox defaults to on so the job is queued automatically
-   after successful signing once enabled. Clear it for a signing-only run. The
-   Play job waits for environment approval before authenticating.
-5. Before approving, verify in Play Console that there are no unpublished or
-   in-review changes or existing drafts that could conflict with the edit.
-   Avoid concurrent Console/API edits for any track of this app. After the run,
-   check that the new release is **Draft** and any completed Internal release is
-   still active. Any rollout or promotion is a separate manual decision.
+4. Each Android release dispatches **Sign Android upload bundle** on `main`.
+   For a manual run, supply the published `X.Y.Z` tag. Clear **Roll out to
+   Google Play Internal testing after signing** to sign only. From the CLI,
+   use `-f rollout_internal=false` for the same effect.
 
 ## Safety and retries
 
-The job downloads only the named signed release asset and verifies its SHA-256
-against the successful signing job's output, not against mutable release text.
-Signing already checks the original build provenance, package, tag, Android
-version code, payload and upload certificate. Play must report the same version
-code and SHA-256 before the uploaded bundle can be assigned to a draft.
+The job checks the exact release asset against the signing job's SHA-256.
+Signing checks the original build, package, tag, version code, payload and
+upload certificate. Play must report the same version code and SHA-256.
 
-The script requires a unique `internal` entry in Play's track list. It does not
-write to `qa` when `internal` is absent, or pick one when both exist. Confirm
-track identity in Play Console if this guard blocks the run. The job preserves
-completed releases verbatim and requires the new version code to be higher. It
-refuses to modify an existing draft, a staged or halted release, or conflicting
-release summaries. It verifies the whole requested release set in Play's update
-response before committing. Commits request `changesNotSentForReview=true` and
-`changesInReviewBehavior=ERROR_IF_IN_REVIEW`; there is no fallback to less
-restrictive flags.
+Before uploading, the job compares the active releases in the edit with the
+live release summaries. It stops on an ambiguous track (`internal` vs `qa`),
+a draft, a pending, halted or staged release, a downgrade or a digest conflict.
+A matching published version is a no-op. A newer bundle replaces the previous
+internal release with a single `completed` release. The job checks the track
+update and commits with `changesInReviewBehavior=ERROR_IF_IN_REVIEW` so it
+cannot cancel an ongoing review. Avoid concurrent edits in Play Console.
 
-Only one deployment job for the package runs at a time in this repository. A
-GitHub concurrency group can replace older *pending* jobs; it is not a FIFO
-queue. A fresh run opens a fresh edit. If the matching draft and exact bundle
-already exist, it leaves them alone. A same-version bundle with a different or
-unconfirmed digest is a conflict, not a candidate for replacement. No mutating
-request is automatically retried. If a commit response was lost, inspect Play
-Console before dispatching again with the same tag. If Play rejects the edit,
-resolve the reason in the Console; do not strip commit safeguards to force it.
+GitHub runs one Play job at a time for this package and may replace an older
+pending job. The script never retries a write. After commit it checks the live
+release summaries for `PUBLISHED` and the requested version code. This does
+not mean that a particular device has downloaded the update. If the commit or
+publication is unconfirmed, check **Testing > Internal testing > Releases** and
+**Publishing overview** before dispatching again. Resolve any pending changes
+in Play Console rather than weakening the commit guard. The original build
+artifact must still be available for signing verification (14 days).
 
 References: [Google WIF setup](https://cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines),
 [GitHub OIDC claims](https://docs.github.com/en/actions/reference/security/oidc),
