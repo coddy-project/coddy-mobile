@@ -51,6 +51,7 @@ jobs:
       ANDROID_NDK_VERSION: '27.3.13750724'
       ANDROID_BUILD_TOOLS_VERSION: '36.1.0'
       ANDROID_PLATFORM: android-36
+      NATIVE_SYMBOLS: '1'
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
     steps:
       - name: Checkout mobile
@@ -134,7 +135,7 @@ jobs:
           ./build-core.sh android
           SIGNING=unsigned OUT_DIR="$RUNNER_TEMP/apk" ./android/build.sh
           mkdir -p build/ci
-          cp "$RUNNER_TEMP/apk/coddy-unsigned.apk" build/ci/
+          cp "$RUNNER_TEMP/apk/"{coddy-unsigned.apk,coddy-native-debug-symbols.zip} build/ci/
           printf 'android_platform=%s\nandroid_build_tools=%s\nandroid_ndk=%s\n' \
             "$ANDROID_PLATFORM" "$ANDROID_BUILD_TOOLS_VERSION" "$ANDROID_NDK_VERSION" > build/ci/provenance.txt
 
@@ -149,7 +150,11 @@ jobs:
             https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar
           echo "378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584  $BUNDLETOOL_JAR" | sha256sum -c -
           BUILD_FORMAT=aab SIGNING=unsigned OUT_DIR="$RUNNER_TEMP/aab" ./android/build.sh
+          cmp build/ci/coddy-native-debug-symbols.zip "$RUNNER_TEMP/aab/coddy-native-debug-symbols.zip"
           cp "$RUNNER_TEMP/aab/coddy-unsigned.aab" build/ci/
+          python3 tests/android_aab.py build/ci/coddy-unsigned.aab \
+            --symbols build/ci/coddy-native-debug-symbols.zip --bundletool "$BUNDLETOOL_JAR" \
+            --build-tools "$BUILD_TOOLS_DIR" --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
 
       - name: Build unsigned iPhone apps and arm64 simulator archive
         if: matrix.platform == 'ios'

@@ -6,11 +6,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 AGENT = 'coddy-project/coddy-agent'
 MOBILE = 'coddy-project/coddy-mobile'
 PACKAGES = {
-    'android': ('unsigned.apk', 'unsigned.aab'),
+    'android': ('unsigned.apk', 'unsigned.aab', 'native-debug-symbols.zip'),
     'ios': ('iphoneos-unsigned.zip', 'iphoneos-widget-unsigned.zip', 'iphonesimulator-arm64.zip'),
 }
 
@@ -33,8 +34,15 @@ def filenames(platform, tag):
     return names
 
 
-def pending(tag, uploaded):
-    return [p for p in PACKAGES if not set(filenames(p, tag).values()) <= uploaded]
+def pending(tag, uploaded, *, symbols=True):
+    missing = []
+    for platform in PACKAGES:
+        names = filenames(platform, tag)
+        if not symbols:
+            names.pop('coddy-native-debug-symbols.zip', None)
+        if not set(names.values()) <= uploaded:
+            missing.append(platform)
+    return missing
 
 
 def check_binding(message, tag, sha):
@@ -86,16 +94,44 @@ def prepare(tag):
         notes = (f'Built from [Coddy Agent {tag}](https://github.com/{AGENT}/releases/tag/{tag}) '
                  f'(`{agent}`) and Coddy Mobile `{mobile}`.\n\n'
                  'Android and iOS files appear separately as each build finishes. Device packages '
-                 'require signing. The arm64 simulator archive is for Apple Silicon only.\n\n'
+                 'require signing. Use the upload-signed AAB for Play and the matching Android '
+                 'native debug symbols ZIP for crash reports. The simulator requires Apple Silicon.\n\n'
                  f'[Build status](https://github.com/{MOBILE}/actions/runs/{os.environ["GITHUB_RUN_ID"]})')
         latest = not any(version_code(t) > code for t in tags if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', t))
         run('gh', 'release', 'create', tag, '--repo', MOBILE, '--verify-tag', '--title',
             f'Coddy Mobile {tag}', '--notes', notes, f'--latest={str(latest).lower()}')
-    platforms = pending(tag, assets(tag).keys())
+    # Older tags run their own build and publisher and never produced a symbol archive.
+    symbols = bool(run('git', 'ls-tree', '--name-only', mobile, '--', 'android/native-symbols.py'))
+    platforms = pending(tag, assets(tag).keys(), symbols=symbols)
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print(f'tag={tag}\ncode={code}\nagent={agent}\nmobile={mobile}', file=out)
         print('platforms=' + json.dumps(platforms), file=out)
     print(tag, mobile, agent, platforms)
+
+
+def native_files(path):
+    with ZipFile(path) as archive:
+        result = {}
+        for name in archive.namelist():
+            if name.endswith(('.so', '.so.dbg')):
+                with archive.open(name) as f:
+                    result[name] = hashlib.file_digest(f, 'sha256').digest()
+        if not result:
+            raise ValueError('Missing native files in ' + path.name)
+        return result
+
+
+def check_android_retry(tag, names, existing, src, dest):
+    # Container timestamps may differ on a retry. The native payload must not.
+    for source, target in names.items():
+        if target not in existing or not source.endswith(('.apk', '.aab', '.zip')):
+            continue
+        with (src / source).open('rb') as f:
+            if existing[target] == 'sha256:' + hashlib.file_digest(f, 'sha256').hexdigest():
+                continue
+        run('gh', 'release', 'download', tag, '--repo', MOBILE, '-p', target, '-D', str(dest))
+        if native_files(dest / target) != native_files(src / source):
+            raise ValueError('Published Android native files differ: ' + target)
 
 
 def publish(tag, platform, mobile, agent):
@@ -111,6 +147,8 @@ def publish(tag, platform, mobile, agent):
     dest = Path('publish')
     dest.mkdir(exist_ok=True)
     existing = assets(tag)
+    if platform == 'android':
+        check_android_retry(tag, names, existing, src, dest)
     checksums = []
     for source, target in names.items():
         if source == 'SHA256SUMS':
