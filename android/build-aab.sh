@@ -29,7 +29,14 @@ cat > "$WORK_DIR/bundle-config.json" <<'JSON'
 JSON
 output=$OUT_ROOT/coddy-unsigned.aab
 rm -f "$output"
-java "${java_opts[@]}" -jar "$BUNDLETOOL_JAR" build-bundle --modules="$WORK_DIR/base-module.zip" --config="$WORK_DIR/bundle-config.json" --output="$output"
+metadata=()
+if [[ ${NATIVE_SYMBOLS:-0} == 1 ]]; then
+    for debug in "$WORK_DIR"/symbols/*/*.so.dbg; do
+        relative=${debug#"$WORK_DIR/symbols/"}
+        metadata+=("--metadata-file=com.android.tools.build.debugsymbols/$relative:$debug")
+    done
+fi
+java "${java_opts[@]}" -jar "$BUNDLETOOL_JAR" build-bundle "${metadata[@]}" --modules="$WORK_DIR/base-module.zip" --config="$WORK_DIR/bundle-config.json" --output="$output"
 java "${java_opts[@]}" -jar "$BUNDLETOOL_JAR" validate --bundle="$output"
 java "${java_opts[@]}" -jar "$BUNDLETOOL_JAR" dump manifest --bundle="$output" > "$WORK_DIR/release-manifest.xml"
 python3 - "$WORK_DIR/release-manifest.xml" <<'PYXML'

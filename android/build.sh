@@ -197,7 +197,7 @@ for abi in "${ABI_LIST[@]}"; do
     cp "$CODDY_CORE_DIR/$abi/libcoddy.so" "$abi_dir/libcoddy.so"
 
     "$clang" \
-        -fPIC \
+        -fPIC -g "-ffile-prefix-map=$PROJECT_ROOT=." \
         -O2 \
         -Wall \
         -Wextra \
@@ -207,7 +207,7 @@ for abi in "${ABI_LIST[@]}"; do
 
     "$clang" \
         -shared \
-        -Wl,-soname,libcoddy_jni.so \
+        -Wl,--build-id=sha1,-soname,libcoddy_jni.so \
         -Wl,-z,max-page-size=16384 \
         -Wl,--no-undefined \
         -o "$abi_dir/libcoddy_jni.so" \
@@ -216,8 +216,14 @@ for abi in "${ABI_LIST[@]}"; do
         -lcoddy
 
     rm -f "$abi_dir/coddy_jni.o"
-    check_elf_16k "$abi_dir/libcoddy_jni.so"
 done
+
+if [[ ${NATIVE_SYMBOLS:-0} == 1 ]]; then
+    python3 "$SCRIPT_DIR/native-symbols.py" "$NDK_BIN" "$WORK_DIR" "$OUT_ROOT/coddy-native-debug-symbols.zip"
+else
+    "$NDK_BIN/llvm-strip" --strip-unneeded "$WORK_DIR"/native/*/*.so
+fi
+for lib in "$WORK_DIR"/native/*/*.so; do check_elf_16k "$lib"; done
 
 if [[ $BUILD_FORMAT == aab ]]; then
     export WORK_DIR OUT_ROOT SIGNING BUNDLETOOL_JAR

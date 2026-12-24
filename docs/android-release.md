@@ -12,6 +12,14 @@ gh workflow run play-upload.yaml -R coddy-project/coddy-mobile --ref main -f tag
 
 Keep the `play-upload` GitHub environment restricted to the `main` branch. In that environment set the secrets `ANDROID_UPLOAD_KEYSTORE` (base64 PKCS#12), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, plus the variable `ANDROID_UPLOAD_CERT_SHA256` (64 uppercase hex digits, no separators). Verify the fingerprint against the original public upload certificate. Only the signing step receives the secrets. Keep a separate encrypted keystore backup and store the password in a password manager. Neither the keystore nor passwords belong in Git, build artifacts or logs.
 
+## Native crash reports
+
+CI builds the Go core and JNI shim with debug information and a GNU build ID for each ABI. The packager extracts the symbols before stripping the runtime libraries and checks that the build IDs still match. The AAB carries the `.so.dbg` files in `BUNDLE-METADATA/com.android.tools.build.debugsymbols/`, outside the APKs installed on devices. The APKs and bundle use the same symbol sets.
+
+If Play requests a separate file, download `coddy-mobile-android-X.Y.Z-native-debug-symbols.zip` from the **same release** and check it against the Android `SHA256SUMS`. In Play Console, open **Test and release > Latest releases and bundles**, select the version code, then **Downloads > Assets** and upload the ZIP under native debug symbols. Never use a later build's symbols for an earlier release. Versions through 1.5.37 did not retain these files. D8 runs without R8 or ProGuard, so there is no Java mapping file.
+
+For a local build, rerun `./build-core.sh android` and set `NATIVE_SYMBOLS=1` when running `android/build.sh`. The output directory will contain `coddy-native-debug-symbols.zip` alongside the package. Pass `--symbols path/to/coddy-native-debug-symbols.zip` to the packaging check below to compare the archive with the bundle metadata.
+
 ## Local build and signing
 
 This build consumes the existing `build/android/{arm64-v8a,x86_64}/libcoddy.so` files. It does not rebuild the core. Use a current Android SDK, NDK, JDK with `jdk.compiler` and `jdk.jartool`, Python 3, and an independently obtained and verified bundletool 1.18.2 or newer. Keep the upload keystore outside the checkout. The bundletool download is not part of the build; verify its provenance and checksum before use.

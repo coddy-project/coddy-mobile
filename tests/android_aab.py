@@ -20,6 +20,7 @@ def run(*args, env=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('bundle', type=Path)
+    parser.add_argument('--symbols', type=Path)
     parser.add_argument('--bundletool', type=Path, required=True)
     parser.add_argument('--build-tools', type=Path, required=True)
     parser.add_argument('--version-code', required=True)
@@ -44,6 +45,14 @@ def main():
         expected = {f'base/lib/{abi}/{name}' for abi in ('arm64-v8a', 'x86_64')
                     for name in ('libcoddy.so', 'libcoddy_jni.so')}
         assert {n for n in names if n.startswith('base/lib/') and n.endswith('.so')} == expected
+        if args.symbols:
+            prefix = 'BUNDLE-METADATA/com.android.tools.build.debugsymbols/'
+            symbols = {name.removeprefix('base/lib/') for name in expected}
+            assert {n for n in names if n.startswith(prefix)} == {prefix + n + '.dbg' for n in symbols}
+            with zipfile.ZipFile(args.symbols) as debug:
+                assert sorted(debug.namelist()) == sorted(symbols)
+                for name in symbols:
+                    assert debug.read(name) == archive.read(prefix + name + '.dbg')
         assert not any(n.upper().startswith('META-INF/') and n.upper().endswith(('.RSA', '.DSA', '.EC')) for n in names)
     with tempfile.TemporaryDirectory(prefix='aab-test-') as tmp:
         tmp = Path(tmp)
@@ -72,6 +81,7 @@ def main():
         run(str(args.build_tools / 'zipalign'), '-c', '-P', '16', '4', apk)
         run(str(args.build_tools / 'apksigner'), 'verify', '--verbose', apk)
         with zipfile.ZipFile(apk) as archive:
+            assert not any(n.endswith('.dbg') or n.startswith('BUNDLE-METADATA/') for n in archive.namelist())
             libs = [i for i in archive.infolist() if i.filename.startswith('lib/') and i.filename.endswith('.so')]
             assert {i.filename for i in libs} == {n.removeprefix('base/') for n in expected}
             assert all(i.compress_type == zipfile.ZIP_STORED for i in libs)
