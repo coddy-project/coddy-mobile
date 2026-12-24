@@ -30,3 +30,11 @@ class MobileCoreTest(unittest.TestCase):
         for target in ('android', 'iphoneos', 'iphonesimulator'):
             result = subprocess.run([root / 'build-core.sh', target], env=env, capture_output=True)
             self.assertNotEqual(result.returncode, 0, target)
+
+    def test_android_remote_policy(self):
+        root = Path(__file__).resolve().parents[1]
+        classes = self.enterContext(tempfile.TemporaryDirectory())
+        subprocess.run(['java', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-d', classes,
+                        root / 'android/src/dev/coddy/mobile/RemotePolicy.java',
+                        root / 'tests/RemotePolicyTest.java'], check=True)
+        subprocess.run(['java', '-cp', classes, 'dev.coddy.mobile.RemotePolicyTest'], check=True)

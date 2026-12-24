@@ -45,7 +45,7 @@ func TestMobileStockServe(t *testing.T) {
 	get("coddy/mobile/consent", true, 200)
 	get("coddy/config/schema", true, 403)
 	decide := func(value string) {
-		req, err := http.NewRequest("PUT", srv.URL+"coddy/mobile/consent", strings.NewReader(`{"accepted":`+value+`,"version":3}`))
+		req, err := http.NewRequest("PUT", srv.URL+"coddy/mobile/consent", strings.NewReader(`{"accepted":`+value+`,"version":4}`))
 		if err != nil {
 			t.Fatal(err)
 		}

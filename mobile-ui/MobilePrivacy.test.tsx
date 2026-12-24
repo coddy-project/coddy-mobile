@@ -19,7 +19,7 @@ function start(accepted = false) {
   const api = vi.fn(async (_: string, init?: RequestInit) => {
     if (init?.method === "PUT")
       accepted = JSON.parse(String(init.body)).accepted;
-    return Response.json({ accepted, version: 3, demo: false });
+    return Response.json({ accepted, version: 4, demo: false });
   });
   vi.stubGlobal("fetch", api);
   render(
@@ -32,6 +32,7 @@ function start(accepted = false) {
 test("no provider UI or write until explicit opt-in, refusal stays local", async () => {
   const api = start();
   await screen.findByText(/save API keys in plain text/);
+  expect(screen.getByText(/remote agent can receive/)).toBeTruthy();
   fireEvent.click(screen.getByText("Not now"));
   expect(screen.queryByText("Provider picker")).toBeNull();
   expect(api).toHaveBeenCalledTimes(1);
@@ -42,7 +43,7 @@ test("no provider UI or write until explicit opt-in, refusal stays local", async
     "/coddy/mobile/consent",
     expect.objectContaining({
       method: "PUT",
-      body: JSON.stringify({ accepted: true, version: 3 }),
+      body: JSON.stringify({ accepted: true, version: 4 }),
     }),
   );
 });
@@ -58,7 +59,7 @@ test("opens the offline policy and can withdraw a saved decision from settings",
     "/coddy/mobile/consent",
     expect.objectContaining({
       method: "PUT",
-      body: JSON.stringify({ accepted: false, version: 3 }),
+      body: JSON.stringify({ accepted: false, version: 4 }),
     }),
   );
 });
