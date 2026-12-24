@@ -7,8 +7,10 @@ Download `coddy-mobile-android-X.Y.Z.aab` and its `.aab.sha256` file from the [m
 The Android publisher dispatches [Sign Android upload bundle](../.github/workflows/play-upload.yaml) on `main` without waiting for iOS. It checks the release tags and original Actions artifact, validates the application ID, version and debug flag, signs with `jarsigner`, verifies the signature and certificate, and checks that the bundle payload did not change. The signing run has its own status. To sign an existing release or complete a partial upload without overwriting existing files, run this while the original Actions artifact is available (14 days):
 
 ```sh
-gh workflow run play-upload.yaml -R coddy-project/coddy-mobile --ref main -f tag=X.Y.Z
+gh workflow run play-upload.yaml -R coddy-project/coddy-mobile --ref main -f tag=X.Y.Z -f upload_internal_draft=false
 ```
+
+The command above signs only. For optional draft uploads, follow [Google Play Internal testing](play-internal.md).
 
 Keep the `play-upload` GitHub environment restricted to the `main` branch. In that environment set the secrets `ANDROID_UPLOAD_KEYSTORE` (base64 PKCS#12), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, plus the variable `ANDROID_UPLOAD_CERT_SHA256` (64 uppercase hex digits, no separators). Verify the fingerprint against the original public upload certificate. Only the signing step receives the secrets. Keep a separate encrypted keystore backup and store the password in a password manager. Neither the keystore nor passwords belong in Git, build artifacts or logs.
 
@@ -16,7 +18,7 @@ Keep the `play-upload` GitHub environment restricted to the `main` branch. In th
 
 CI builds the Go core and JNI shim with debug information and a GNU build ID for each ABI. The packager extracts the symbols before stripping the runtime libraries and checks that the build IDs still match. The AAB carries the `.so.dbg` files in `BUNDLE-METADATA/com.android.tools.build.debugsymbols/`, outside the APKs installed on devices. The APKs and bundle use the same symbol sets.
 
-If Play requests a separate file, download `coddy-mobile-android-X.Y.Z-native-debug-symbols.zip` from the **same release** and check it against the Android `SHA256SUMS`. In Play Console, open **Test and release > Latest releases and bundles**, select the version code, then **Downloads > Assets** and upload the ZIP under native debug symbols. Never use a later build's symbols for an earlier release. Versions through 1.5.37 did not retain these files. D8 runs without R8 or ProGuard, so there is no Java mapping file.
+If Play requests a separate file, download `coddy-mobile-android-X.Y.Z-native-debug-symbols.zip` from the **same release** and check it against the Android `SHA256SUMS`. In Play Console, open **Test and release > Latest releases and bundles**, select the version code, then **Downloads > Assets** and upload the ZIP under native debug symbols. Never use a later build's symbols for an earlier release. D8 runs without R8 or ProGuard, so there is no Java mapping file.
 
 For a local build, rerun `./build-core.sh android` and set `NATIVE_SYMBOLS=1` when running `android/build.sh`. The output directory will contain `coddy-native-debug-symbols.zip` alongside the package. Pass `--symbols path/to/coddy-native-debug-symbols.zip` to the packaging check below to compare the archive with the bundle metadata.
 

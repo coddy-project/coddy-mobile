@@ -6,6 +6,10 @@ on:
         description: Published mobile release tag (X.Y.Z)
         required: true
         type: string
+      upload_internal_draft:
+        description: Also save a draft in Google Play Internal testing (does not roll out)
+        default: true
+        type: boolean
 
 permissions:
   actions: read
@@ -21,6 +25,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: play-upload
+    outputs:
+      aab_sha256: ${{ steps.publish.outputs.aab_sha256 }}
     env:
       TAG: ${{ inputs.tag }}
     steps:
@@ -50,9 +56,65 @@ jobs:
           cd "$RUNNER_TEMP/play"
           "$GITHUB_WORKSPACE/android/sign-upload.sh"
       - name: Validate and attach the signed AAB and checksum
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP/play"
           java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle=signed.aab
           python3 "$GITHUB_WORKSPACE/scripts/play_upload.py" publish "$TAG"
+          digest=$(sha256sum "coddy-mobile-android-${TAG}.aab")
+          printf 'aab_sha256=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+
+  internal-draft:
+    needs: sign
+    if: >-
+      needs.sign.result == 'success' && inputs.upload_internal_draft &&
+      vars.PLAY_INTERNAL_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'coddy-project/coddy-mobile' &&
+      github.repository_id == '1503157354' && github.repository_owner_id == '270343782'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: play-internal
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: play-internal-dev.coddy.mobile
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag }}
+      AAB_SHA256: ${{ needs.sign.outputs.aab_sha256 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the exact AAB from the signing job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WIF_PROVIDER: ${{ vars.PLAY_INTERNAL_WIF_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.PLAY_INTERNAL_SERVICE_ACCOUNT }}
+        run: |
+          : "${WIF_PROVIDER:?Configure PLAY_INTERNAL_WIF_PROVIDER in play-internal}"
+          : "${SERVICE_ACCOUNT:?Configure PLAY_INTERNAL_SERVICE_ACCOUNT in play-internal}"
+          mkdir "$RUNNER_TEMP/play-internal"
+          cd "$RUNNER_TEMP/play-internal"
+          python3 "$GITHUB_WORKSPACE/scripts/play_internal.py" fetch
+      - name: Authenticate to Google Play with GitHub OIDC
+        id: google-auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_INTERNAL_WIF_PROVIDER }}
+          service_account: ${{ vars.PLAY_INTERNAL_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Save as an Internal testing draft only
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.google-auth.outputs.access_token }}
+        run: |
+          cd "$RUNNER_TEMP/play-internal"
+          python3 "$GITHUB_WORKSPACE/scripts/play_internal.py" deploy
