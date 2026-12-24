@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { localFetch } from "./ui/env/remoteEnv";
 import { useT } from "./ui/i18n/I18nProvider";
 import policy from "./mobile-policy.txt?raw";
 import "./mobile-privacy.scss";
@@ -10,6 +11,8 @@ const copy = {
       "Coddy connects to the provider you choose. Signing in or listing models can send credentials before your first message. Check the provider address before connecting.",
     context:
       "To answer your requests, the provider receives your messages, chat history and tool results. These can include source code, images and entire files from imported projects. The provider can see your IP address and may retain requests under its own policy.",
+    remote:
+      "On Android, a remote agent can receive your server token, messages, attachments and other data you send or access there. Its operator and provider handle that data under their own policies.",
     settings:
       "Coddy may save API keys in plain text in its private directory. Use a test key with a spending limit. You can withdraw consent in Settings under Privacy policy. This does not erase data already sent.",
     policy: "Privacy policy",
@@ -31,6 +34,8 @@ const copy = {
       "При входе или загрузке списка моделей Coddy может отправить ключ или токен выбранному провайдеру ещё до первого сообщения. Проверьте адрес провайдера перед подключением.",
     context:
       "Для ответа провайдер получает Ваши сообщения, историю чата и результаты работы инструментов. В них могут быть исходный код, изображения и целые файлы из импортированных проектов. Провайдер видит Ваш IP-адрес и может хранить запросы по своим правилам.",
+    remote:
+      "На Android удалённый агент может получить токен сервера, сообщения, вложения и другие данные, которые Вы отправляете или открываете на нём. Оператор сервера и провайдер обрабатывают их по своим правилам.",
     settings:
       'Coddy может сохранить API-ключ открытым текстом в закрытом каталоге приложения. Используйте тестовый ключ с лимитом расходов. Отозвать согласие можно в настройках в разделе "Политика конфиденциальности". Это не удалит уже отправленные данные.',
     policy: "Политика конфиденциальности (EN)",
@@ -61,20 +66,20 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
   async function decision(accepted?: boolean, signal?: AbortSignal) {
     setBusy(true);
     try {
-      const response = await fetch("/coddy/mobile/consent", {
+      const response = await localFetch("/coddy/mobile/consent", {
         ...(signal ? { signal } : {}),
         ...(accepted === undefined
           ? {}
           : {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ accepted, version: 3 }),
+              body: JSON.stringify({ accepted, version: 4 }),
             }),
       });
       if (!response.ok) throw new Error("Consent request failed");
       const result = await response.json();
       if (
-        result.version !== 3 ||
+        result.version !== 4 ||
         typeof result.accepted !== "boolean" ||
         (accepted !== undefined && accepted !== result.accepted)
       )
@@ -124,6 +129,7 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
                 <h1>{text.title}</h1>
                 <p>{text.provider}</p>
                 <p>{text.context}</p>
+                <p>{text.remote}</p>
                 <p>{text.settings}</p>
               </>
             )}

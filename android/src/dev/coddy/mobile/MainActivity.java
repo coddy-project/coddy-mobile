@@ -29,6 +29,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
+import android.webkit.JsPromptResult;
 import android.webkit.PermissionRequest;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
@@ -61,6 +62,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean activityDestroyed;
     private volatile String origin;
+    private volatile String approvedRemote;
     private WebView webView;
     private boolean externalPromptShowing;
     private LinearLayout container;
@@ -305,7 +307,43 @@ public final class MainActivity extends Activity {
                 && url.getUserInfo() == null;
     }
 
+    private boolean allowResource(WebResourceRequest request) {
+        Uri url = request.getUrl();
+        if (isAllowed(url)) return true;
+        String server = approvedRemote;
+        return RemotePolicy.fromApp(origin, request.getRequestHeaders().get("Origin"), server)
+                && !request.getRequestHeaders().containsKey("Cookie")
+                && RemotePolicy.allows(server, url.toString(), request.isForMainFrame());
+    }
+
+    private void approveRemote(String server, JsPromptResult result) {
+        if ("".equals(server)) {
+            approvedRemote = null;
+            result.confirm("allow");
+        } else if (!RemotePolicy.valid(server) || server.equals(origin)) {
+            result.cancel();
+            new AlertDialog.Builder(this)
+                    .setMessage(useRussian() ? "Укажите HTTPS-адрес сервера без пути или адрес SSH-туннеля http://127.0.0.1:порт."
+                            : "Enter an HTTPS server without a path or an SSH tunnel at http://127.0.0.1:port.")
+                    .setPositiveButton(android.R.string.ok, null).show();
+        } else if (server.equals(approvedRemote)) {
+            result.confirm("allow");
+        } else {
+            new AlertDialog.Builder(this)
+                    .setTitle(useRussian() ? "Подключиться к серверу?" : "Connect to server?")
+                    .setMessage(server + "\n\n" + (useRussian() ? "Сервер получит токен, сообщения и вложения."
+                            : "This server will receive your token, messages and attachments."))
+                    .setNegativeButton(android.R.string.cancel, (dialog, which) -> result.cancel())
+                    .setOnCancelListener(dialog -> result.cancel())
+                    .setPositiveButton(useRussian() ? "Подключиться" : "Connect", (dialog, which) -> {
+                        approvedRemote = server;
+                        result.confirm("allow");
+                    }).show();
+        }
+    }
+
     private void configureWebView(WebView view) {
+        view.getSettings().setUserAgentString(view.getSettings().getUserAgentString() + " CoddyAndroid/1");
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -326,7 +364,7 @@ public final class MainActivity extends Activity {
         ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
-                return isAllowed(request.getUrl()) ? null : forbiddenResponse();
+                return allowResource(request) ? null : forbiddenResponse();
             }
         });
         view.setWebViewClient(new WebViewClient() {
@@ -358,7 +396,7 @@ public final class MainActivity extends Activity {
 
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return isAllowed(request.getUrl()) ? null : forbiddenResponse();
+                return allowResource(request) ? null : forbiddenResponse();
             }
 
             @Override
@@ -369,6 +407,14 @@ public final class MainActivity extends Activity {
             }
         });
         view.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsPrompt(WebView source, String url, String message, String value, JsPromptResult result) {
+                if (!"coddy:remote".equals(message)) return false;
+                if (activityDestroyed || url == null || !isAllowed(Uri.parse(url))) result.cancel();
+                else approveRemote(value, result);
+                return true;
+            }
+
             @Override
             public boolean onCreateWindow(WebView source, boolean dialog, final boolean gesture, Message result) {
                 String current = source.getUrl();

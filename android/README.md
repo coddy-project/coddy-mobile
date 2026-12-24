@@ -51,6 +51,10 @@ Android uses JNI to start the same `cmd/coddy` server as iOS, with the `http,ui,
 
 Only the Android emulator smoke profile uses the older mobile engine (`mobileprobe`). Its settings, restrictions and host integration differ from the stock profile; see [architecture](../docs/architecture.md).
 
+## Remote agent
+
+The stock UI can connect to a direct remote agent through **Environment > Connect to**. HTTPS requires an Android-trusted certificate; HTTP is limited to a phone loopback address used for an SSH local forward. A native confirmation is required per activity. The remote server needs bearer authentication and CORS permission for the phone WebView loopback origin. Disconnect returns to the local environment but does not revoke the token or necessarily remove its WebView local-storage copy. For configuration, an SSH example and security limitations, see [usage](../docs/usage.md#connect-to-a-remote-agent-on-android) and [architecture](../docs/architecture.md#web-hosts-and-platform-restrictions).
+
 ## JNI and UTF-8
 
 The Java side converts strings to and from UTF-8 byte arrays with `StandardCharsets.UTF_8`; it does not use JNI modified UTF-8. This preserves valid 4-byte UTF-8 sequences such as supplementary-plane emoji.

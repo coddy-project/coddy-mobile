@@ -53,7 +53,7 @@ cp webview-css.mjs tests/webview-css.test.mjs "$stage/external/ui/"
     cd "$stage/external/ui"
     npm ci --no-fund --no-audit
     if [[ $profile == stock ]]; then
-        npm test -- src/ui/onboarding src/MobilePrivacy.test.tsx
+        npm test -- src/ui/onboarding src/MobilePrivacy.test.tsx src/MobileRemote.test.tsx
     else
         npm test -- src/ui/onboarding/mobilePicker.test.tsx src/MobilePrivacy.test.tsx
     fi

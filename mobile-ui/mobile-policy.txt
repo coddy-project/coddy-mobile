@@ -1,6 +1,6 @@
 Last updated 24 December 2026
 
-This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the Coddy Project. You do not need a Coddy account. The agent runs on your device and connects directly to the AI provider you choose.
+This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the Coddy Project. You do not need a Coddy account. By default the agent runs on your device and connects directly to the AI provider you choose. On Android you can instead connect to a remote agent.
 
 ## Connecting a provider
 
@@ -8,11 +8,17 @@ Choose a provider and enter an API key or use a sign-in method it supports. If y
 
 Coddy asks for your consent before you connect. Signing in or fetching the model list can send credentials to your provider before your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent in settings. This does not erase data the provider already holds, revoke your credentials or affect reports you send to GitHub.
 
+## Remote agents on Android
+
+If you choose a remote agent, its operator receives your server bearer token and can access messages, attachments, conversation history, tool requests and results, and other data you send to or access on that server. The remote agent uses its own workspace, provider and configuration. Its operator and provider handle data under their own policies; check them before connecting. The app asks for native confirmation of the server address. Disconnecting stops using that remote but does not erase data already sent or revoke the token.
+
+The app can store remote server tokens in WebView local storage, without an additional app encryption layer. Disconnecting need not erase saved tokens. Clear app storage or uninstall the app to remove local data, and revoke the token on the server to prevent its further use.
+
 ## Projects and conversations
 
 When you select a ZIP file, Coddy extracts a copy into the app's private storage. Importing the archive does not send it to a model. Each import gets a folder in the same workspace. The agent can read files from more than one import in a conversation.
 
-To generate replies and propose changes, Coddy sends the provider your prompt, conversation context and tool results. These can include file names, paths, source code, entire files and personal information in those files. A multimodal model can also read images, including images inside an imported ZIP. The provider returns answers and requests for tool actions. File edits affect the local copy.
+To generate replies and propose changes, Coddy sends the provider your prompt, conversation context and tool results. These can include file names, paths, source code, entire files and personal information in those files. A multimodal model can also read images, including images inside an imported ZIP. The provider returns answers and requests for tool actions. Local agents edit the copy on the device. Remote agents edit files on the server.
 
 Only use files you have permission to share. Keep passwords, private keys and confidential material out of prompts and projects. Your provider and any model services it uses process requests under their own terms.
 
@@ -22,7 +28,7 @@ Coddy stores settings, account files, projects and chat history in the app's pri
 
 If you enable notifications, the app can tell you when a task finishes or needs input. The status widget displays the last known task state. These notices do not include prompts or replies. Android can run a foreground service to monitor a task you started.
 
-Coddy Mobile does not sell personal data or use your prompts or files for advertising. Normal model requests go directly to the provider, not through the Coddy Project.
+Coddy Mobile does not sell personal data or use your prompts or files for advertising. Local agent model requests go directly to the provider, not through the Coddy Project. A remote agent sends model requests using its own provider configuration.
 
 ## Reports to the Coddy Project
 

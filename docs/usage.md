@@ -1,6 +1,6 @@
 # Use Coddy Mobile
 
-Coddy Mobile is a prototype. The agent runs on the device, while the selected provider runs inference. Use a disposable API key with spending limits and a test project. Do not enter production credentials or confidential project data. See [architecture and security](architecture.md) for the trust boundaries.
+Coddy Mobile is a prototype. By default the agent runs on the device, while the selected provider runs inference. Android can also connect to a remote agent. Use a disposable API key with spending limits and a test project. Do not enter production credentials or confidential project data. See [architecture and security](architecture.md) for the trust boundaries.
 
 ## Start a conversation
 
@@ -12,6 +12,14 @@ Prompts and project contents read into context can be sent to a provider. Use te
 
 <img src="assets/android-start.png" alt="Coddy Mobile start screen on Android" width="260">
 <img src="assets/ios-read.png" alt="Coddy Mobile reading the sample README on iOS" width="260">
+
+## Connect to a remote agent on Android
+
+In the existing **Environment** control, choose **Connect to**, enter a direct agent address and its bearer token, then confirm the server in the Android dialog. Use a bare HTTPS origin with a certificate trusted by Android, for example `https://agent.example:12345`, without a path, query, credentials or trailing slash. Only connect to a server and operator you trust. The remote server receives your token, messages, attachments and other data sent or accessed there; it uses its own workspace and provider. Native approval is scoped to the current activity, so a recreated activity asks again.
+
+For SSH forwarding, establish the tunnel on the phone with an SSH client, for example `ssh -L 127.0.0.1:22345:127.0.0.1:12345 user@laptop`, and connect to `http://127.0.0.1:22345`. The destination `127.0.0.1:12345` is the laptop's loopback address. Keep the tunnel running while connected. Cleartext HTTP to a LAN or public address is not supported; do not expose an unauthenticated HTTP server.
+
+On the remote agent, configure `httpserver.auth_token` and enable `httpserver.cors.enable` and `httpserver.cors.allow_loopback`. The loopback origin refers to the phone's local WebView, not the laptop. Select **Local (this origin)** in Environment to return to the local agent. Disconnecting does not revoke the bearer token or delete remote data. Tokens may remain in WebView local storage without additional app encryption, including after disconnect; clear app storage or uninstall to remove local copies and revoke the token on the server.
 
 ## Import a project ZIP
 
