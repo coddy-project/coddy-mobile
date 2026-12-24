@@ -26,7 +26,7 @@ The screenshots show the Russian UI. The file examples use a scripted test provi
 
 ## Try it
 
-1. Download the [mobile release](https://github.com/coddy-project/coddy-mobile/releases) with the same version as Coddy Agent, use a [CI build](https://github.com/coddy-project/coddy-mobile/actions/workflows/build.yaml), or [build it locally](docs/build.md). Device packages need signing. The arm64 simulator app runs on Apple Silicon only.
+1. Download the [mobile release](https://github.com/coddy-project/coddy-mobile/releases) with the same version as Coddy Agent, use a [CI build](https://github.com/coddy-project/coddy-mobile/actions/workflows/build.yaml), or [build it locally](docs/build.md). Device packages need signing. CI builds Android by default. For iOS, [build locally](docs/build.md#ios) or [enable iOS in CI](docs/ci.md). The arm64 simulator app runs on Apple Silicon only.
 2. Review the [privacy policy](https://coddy.dev/privacy/mobile/) and decide whether to allow provider requests. Configure a provider in the standard Coddy settings; supported web sign-in opens an external HTTPS browser. Check the selected provider and model, then ask `Read README.md` to inspect an imported project.
 3. Import a project ZIP on Android or iPhone. Keep the original archive: the app has no project export yet. Verify import behavior on the build you use.
 

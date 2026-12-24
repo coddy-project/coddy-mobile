@@ -34,9 +34,11 @@ def filenames(platform, tag):
     return names
 
 
-def pending(tag, uploaded, *, symbols=True):
+def pending(tag, uploaded, *, symbols=True, ios=True):
     missing = []
     for platform in PACKAGES:
+        if platform == 'ios' and not ios:
+            continue
         names = filenames(platform, tag)
         if not symbols:
             names.pop('coddy-native-debug-symbols.zip', None)
@@ -93,16 +95,16 @@ def prepare(tag):
     if tag not in tags:
         notes = (f'Built from [Coddy Agent {tag}](https://github.com/{AGENT}/releases/tag/{tag}) '
                  f'(`{agent}`) and Coddy Mobile `{mobile}`.\n\n'
-                 'Android and iOS files appear separately as each build finishes. Device packages '
-                 'require signing. Use the upload-signed AAB for Play and the matching Android '
-                 'native debug symbols ZIP for crash reports. The simulator requires Apple Silicon.\n\n'
+                 'Use the upload-signed Android AAB for Play and the matching native debug '
+                 'symbols ZIP for crash reports. Device packages require signing.\n\n'
                  f'[Build status](https://github.com/{MOBILE}/actions/runs/{os.environ["GITHUB_RUN_ID"]})')
         latest = not any(version_code(t) > code for t in tags if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', t))
         run('gh', 'release', 'create', tag, '--repo', MOBILE, '--verify-tag', '--title',
             f'Coddy Mobile {tag}', '--notes', notes, f'--latest={str(latest).lower()}')
     # Older tags run their own build and publisher and never produced a symbol archive.
     symbols = bool(run('git', 'ls-tree', '--name-only', mobile, '--', 'android/native-symbols.py'))
-    platforms = pending(tag, assets(tag).keys(), symbols=symbols)
+    ios = os.environ.get('MOBILE_IOS_ENABLED', '').lower() == 'true'
+    platforms = pending(tag, assets(tag).keys(), symbols=symbols, ios=ios)
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print(f'tag={tag}\ncode={code}\nagent={agent}\nmobile={mobile}', file=out)
         print('platforms=' + json.dumps(platforms), file=out)

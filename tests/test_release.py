@@ -21,6 +21,14 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release.version_code(tag)
 
+    def test_android_only_release_and_ios_resume(self):
+        tag = '1.2.3'
+        android = set(release.filenames('android', tag).values())
+        self.assertEqual(release.pending(tag, set(), ios=False), ['android'])
+        self.assertEqual(release.pending(tag, android, ios=False), [])
+        self.assertEqual(release.pending(tag, android, ios=True), ['ios'])
+        self.assertEqual(release.pending(tag, set(), ios=True), ['android', 'ios'])
+
     def test_partial_release_only_builds_missing_platform(self):
         android = release.filenames('android', '1.5.35')
         self.assertTrue(any(f.endswith('.aab') for f in android))
