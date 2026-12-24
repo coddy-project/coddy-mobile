@@ -193,10 +193,18 @@ jobs:
         if: matrix.platform == 'ios' && github.event_name == 'pull_request'
         timeout-minutes: 10
         run: |
-          device_type=$(xcrun simctl list devicetypes -j | python3 -c '
+          pair=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          print(next(item["identifier"] for item in reversed(json.load(sys.stdin)["devicetypes"]) if item["name"].startswith("iPhone ")))')
-          udid=$(xcrun simctl create "Coddy CI" "$device_type")
+          devices = json.load(sys.stdin)["devices"]
+          iphones = [(tuple(map(int, runtime.split("iOS-")[-1].split("-"))), runtime, device["deviceTypeIdentifier"])
+                     for runtime, entries in devices.items() if ".SimRuntime.iOS-" in runtime
+                     for device in entries if device.get("deviceTypeIdentifier", "").startswith("com.apple.CoreSimulator.SimDeviceType.iPhone-")]
+          if not iphones or max(iphones)[0] < (17,):
+              sys.exit("No available iPhone simulator with iOS 17 or later")
+          print(*max(iphones)[1:])')
+          read -r runtime device_type <<< "$pair"
+          echo "Testing $device_type on $runtime"
+          udid=$(xcrun simctl create "Coddy CI" "$device_type" "$runtime")
           trap 'xcrun simctl delete "$udid"' EXIT
           xcrun simctl bootstatus "$udid" -b
           ./ios/smoke.sh "$udid"

@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-base=$PWD/build
+root=$PWD
+base=$root/build
 version_ldflag=
 if [[ -n ${VERSION_NAME:-} ]]; then
   [[ $VERSION_NAME =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'VERSION_NAME must be X.Y.Z' >&2; exit 2; }
@@ -45,7 +46,7 @@ case ${1:-test} in
     if [[ $1 == iphonesimulator ]]; then target+=-simulator; fi
     export CGO_CFLAGS="-isysroot $(xcrun --sdk "$1" --show-sdk-path) -target $target" CGO_LDFLAGS_ALLOW='-target|arm64-apple-ios.*'
     export CGO_LDFLAGS="$CGO_CFLAGS"
-    bash "$base/../ios/metrics.sh"
+    bash "$root/ios/metrics.sh"
     modfile=go.mod
     if [[ -f ios.mod ]]; then modfile=ios.mod; fi
     go build -modfile="$modfile" -tags="$tags" -trimpath -ldflags="$version_ldflag" -buildmode=c-archive -o "$base/ios/$1/libcoddy.a" "$pkg" ;;
