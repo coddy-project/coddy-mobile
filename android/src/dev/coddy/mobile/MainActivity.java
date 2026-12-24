@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.view.Gravity;
@@ -61,6 +62,7 @@ public final class MainActivity extends Activity {
     private volatile boolean activityDestroyed;
     private volatile String origin;
     private WebView webView;
+    private boolean externalPromptShowing;
     private LinearLayout container;
     private LinearLayout importBar;
     private boolean visible;
@@ -313,8 +315,8 @@ public final class MainActivity extends Activity {
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setGeolocationEnabled(false);
-        settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setSupportMultipleWindows(true);
         settings.setMediaPlaybackRequiresUserGesture(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         view.setBackgroundColor(BACKGROUND);
@@ -341,7 +343,13 @@ public final class MainActivity extends Activity {
                     }
                     return true;
                 }
-                return !isAllowed(request.getUrl());
+                if (isAllowed(request.getUrl())) return false;
+                String current = view.getUrl();
+                if (current != null && isAllowed(Uri.parse(current))
+                        && ExternalLinkPolicy.allows(request.getUrl().toString(), request.isForMainFrame(), request.getMethod())) {
+                    openExternal(request.getUrl().toString(), request.hasGesture() && !request.isRedirect());
+                }
+                return true;
             }
 
             @Override
@@ -363,6 +371,47 @@ public final class MainActivity extends Activity {
         });
         view.setWebChromeClient(new WebChromeClient() {
             @Override
+            public boolean onCreateWindow(WebView source, boolean dialog, final boolean gesture, Message result) {
+                String current = source.getUrl();
+                if (current == null || !isAllowed(Uri.parse(current))) return false;
+                final WebView popup = new WebView(MainActivity.this);
+                popup.getSettings().setJavaScriptEnabled(false);
+                popup.getSettings().setBlockNetworkLoads(true);
+                final Runnable closePopup = new Runnable() {
+                    private boolean closed;
+                    @Override public void run() {
+                        if (!closed) {
+                            closed = true;
+                            popup.destroy();
+                        }
+                    }
+                };
+                mainHandler.postDelayed(closePopup, 15000);
+                popup.setWebViewClient(new WebViewClient() {
+                    private boolean handled;
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        if (!handled && ExternalLinkPolicy.allows(request.getUrl().toString(), request.isForMainFrame(), request.getMethod())) {
+                            handled = true;
+                            openExternal(request.getUrl().toString(), gesture);
+                        }
+                        mainHandler.post(closePopup);
+                        return true;
+                    }
+
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                        return forbiddenResponse();
+                    }
+                });
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) result.obj;
+                transport.setWebView(popup);
+                result.sendToTarget();
+                return true;
+            }
+
+            @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
                 callback.invoke(origin, false, false);
             }
@@ -381,6 +430,35 @@ public final class MainActivity extends Activity {
                 // No download destination is exposed by the demo profile.
             }
         });
+    }
+
+    private void openExternal(final String url, boolean gesture) {
+        if (activityDestroyed) return;
+        if (ExternalLinkPolicy.confirmationRequired(gesture)) {
+            if (externalPromptShowing) return;
+            externalPromptShowing = true;
+            AlertDialog confirmation = new AlertDialog.Builder(this)
+                    .setMessage("Open this link in your browser?\n\n" + url)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton("Open", (dialog, which) -> launchExternal(url))
+                    .create();
+            confirmation.setOnDismissListener(dialog -> externalPromptShowing = false);
+            confirmation.show();
+        } else {
+            launchExternal(url);
+        }
+    }
+
+    private void launchExternal(String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            intent.setSelector(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER));
+            startActivity(intent);
+        } catch (ActivityNotFoundException unavailable) {
+            new AlertDialog.Builder(this).setMessage("No browser is available to open this link.")
+                    .setPositiveButton(android.R.string.ok, null).show();
+        }
     }
 
     private static WebResourceResponse forbiddenResponse() {

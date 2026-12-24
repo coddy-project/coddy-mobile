@@ -75,7 +75,7 @@ func TestProviderRoundTrip(t *testing.T) {
 				call("POST", "v1/responses", `{"model":"agent","input":"test"}`, 403)
 				call("PUT", "coddy/mobile/consent", `{}`, 400)
 				call("PUT", "coddy/mobile/consent", `{"accepted":true,"version":0}`, 400)
-				call("PUT", "coddy/mobile/consent", `{"accepted":true,"version":1}`, 200)
+				call("PUT", "coddy/mobile/consent", `{"accepted":true,"version":2}`, 200)
 				call("POST", "coddy/providers/models", `{"name":"bad","type":"openai","api_key_command":"invalid"}`, 400)
 				call("PUT", "coddy/config", `{"providers":[{"name":"cloud","type":"openai","api_key":"test-fixture"}],"models":[{"model":"cloud/mobile-test","stream":false,"max_tokens":512}],"agent":{"model":"cloud/mobile-test","prompt_suggestions":false,"llm_retry_max":0}}`, 200)
 			}
@@ -91,7 +91,7 @@ func TestProviderRoundTrip(t *testing.T) {
 				t.Fatalf("turn: %s", answer[max(0, len(answer)-620):])
 			}
 			if i == 1 {
-				call("PUT", "coddy/mobile/consent", `{"accepted":false,"version":1}`, 200)
+				call("PUT", "coddy/mobile/consent", `{"accepted":false,"version":2}`, 200)
 				call("POST", "v1/responses", `{"model":"agent","input":"test"}`, 403)
 				call("POST", "coddy/providers/models", `{}`, 403)
 			}
