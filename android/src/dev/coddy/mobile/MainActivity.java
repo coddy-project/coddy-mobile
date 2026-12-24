@@ -126,9 +126,8 @@ public final class MainActivity extends Activity {
 
     private void startCore(byte[] root) {
         try {
-            String key = StorageKey.get(this);
-            JSONObject start = new JSONObject().put("op", "start").put("key", key);
-            if (RuntimeConfig.smoke()) start.put("demo", true);
+            JSONObject start = new JSONObject().put("op", "start");
+            if (RuntimeConfig.smoke()) start.put("demo", true).put("key", StorageKey.get(this));
             byte[] request = start.toString().getBytes(StandardCharsets.UTF_8);
             byte[] response = CoddyNative.call(root, request);
             java.util.Arrays.fill(request, (byte) 0);

@@ -38,9 +38,6 @@ entitlements="$build_dir/entitlements"
 rm -f "$generated"
 rm -rf "$entitlements"
 defines=()
-if [[ "$platform" == iphonesimulator ]]; then
-  defines=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker simulator.entitlements)
-fi
 sources=(main.swift)
 if [[ -n "$widget_group" ]]; then
   if [[ ! "$widget_group" =~ ^group\.[A-Za-z0-9]([A-Za-z0-9.-]{0,61}[A-Za-z0-9])?$ ]]; then

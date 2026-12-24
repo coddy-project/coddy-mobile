@@ -15,7 +15,7 @@ import (
 func TestProviderConsentRequiresFreshDecisionAfterDisclosureChange(t *testing.T) {
 	t.Cleanup(func() { llm.MobileProviderConsent.Store(false) })
 	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "provider-consent"), []byte("coddy-provider-consent-v1\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "provider-consent"), []byte("coddy-provider-consent-v2\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	consent, err := loadConsent(home, false)
@@ -40,14 +40,14 @@ func TestProviderConsentRequiresFreshDecisionAfterDisclosureChange(t *testing.T)
 	if err := json.Unmarshal(call(http.MethodGet, "", http.StatusOK).Body.Bytes(), &decision); err != nil {
 		t.Fatal(err)
 	}
-	if decision.Accepted || decision.Version != 2 || consent.allowed() {
-		t.Fatalf("version 1 consent must not grant access under version 2: %+v", decision)
+	if decision.Accepted || decision.Version != 3 || consent.allowed() {
+		t.Fatalf("prior consent must not grant access after the disclosure changes: %+v", decision)
 	}
-	call(http.MethodPut, `{"accepted":true,"version":1}`, http.StatusBadRequest)
+	call(http.MethodPut, `{"accepted":true,"version":2}`, http.StatusBadRequest)
 	if consent.allowed() {
 		t.Fatal("an outdated disclosure must not grant access")
 	}
-	call(http.MethodPut, `{"accepted":true,"version":2}`, http.StatusOK)
+	call(http.MethodPut, `{"accepted":true,"version":3}`, http.StatusOK)
 	consent, err = loadConsent(home, false)
 	if err != nil {
 		t.Fatal(err)

@@ -12,4 +12,4 @@
 | Connect the repositories, trigger a build or trace an artifact to its commits | [GitHub Actions](ci.md) |
 | Plan TestFlight, Play testing and store review | [Store releases](stores.md) |
 
-The [build overlay](../mobile.patch) applies to an exported agent revision. When updating that revision, check the picker, HTTP restrictions and provider transport before testing both hosts. A successful build alone does not check these boundaries.
+Both apps use the [shared overlay](../mobile-core/host.patch). Only the Android emulator smoke build uses [mobile.patch](../mobile.patch). When updating that revision, check the picker, HTTP restrictions and provider transport before testing both hosts. A successful build alone does not check these boundaries.

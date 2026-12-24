@@ -4,7 +4,7 @@
  	if err != nil {
  		return err
  	}
-+	if wrap, ok := ctx.Value(androidHostKey{}).(androidHost); ok {
++	if wrap, ok := ctx.Value(mobileHostKey{}).(mobileHost); ok {
 +		srv.Handler = wrap(listener.Addr().String(), handler)
 +	}
  	warmCtx, stopWarm := context.WithCancel(ctx)
@@ -60,21 +60,21 @@
 +++ b/internal/serve/updates/handoff_unix.go
 @@ -1,3 +1,3 @@
 -//go:build unix
-+//go:build unix && !android
++//go:build unix && !android && !ios
  
  package updates
 --- a/internal/serve/updates/startup_unix.go
 +++ b/internal/serve/updates/startup_unix.go
 @@ -1,3 +1,3 @@
 -//go:build unix
-+//go:build unix && !android
++//go:build unix && !android && !ios
  
  package updates
 --- a/internal/serve/updates/handoff_other.go
 +++ b/internal/serve/updates/handoff_other.go
 @@ -1,3 +1,3 @@
 -//go:build !unix
-+//go:build !unix || android
++//go:build !unix || android || ios
  
  package updates
 --- a/internal/llm/acp.go
@@ -106,7 +106,7 @@
  	"github.com/EvilFreelancer/coddy-agent/internal/session"
  )
 +
-+var AndroidTurn func(int, string)
++var MobileTurn func(int, string)
  
  // Runtime is the state every subsystem of one `coddy serve` process shares:
  // the resolved paths, the logger, and - for the surfaces that run agent turns -
@@ -114,14 +114,14 @@
  		// somewhere to go once the turn's stream is gone: the runtime offers
  		// them to every surface that is up when the child asks.
  		loop.SetDetachedPermissionBroker(r)
-+		if AndroidTurn != nil {
-+			AndroidTurn(1, "running")
++		if MobileTurn != nil {
++			MobileTurn(1, "running")
 +			answer, err := loop.Run(ctx, prompt)
 +			event := "done"
 +			if err != nil || ctx.Err() != nil {
 +				event = "error"
 +			}
-+			AndroidTurn(-1, event)
++			MobileTurn(-1, event)
 +			return answer, err
 +		}
  		return loop.Run(ctx, prompt)
@@ -133,9 +133,9 @@
  
  // RequestPermission auto-approves when permission_mode is bypass; otherwise emits SSE and waits for POST /coddy/sessions/{id}/permission.
  func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
-+	if AndroidPrompt != nil {
-+		AndroidPrompt(0, "permission")
-+		defer AndroidPrompt(0, "running")
++	if MobilePrompt != nil {
++		MobilePrompt(0, "permission")
++		defer MobilePrompt(0, "running")
 +	}
  	// A subagent's request carries the child's own effective mode, which
  	// decides the bypass short-circuit instead of the global setting: a child
@@ -144,9 +144,9 @@
  
  // RequestQuestion emits a composer SSE question event and waits for POST /coddy/sessions/{id}/question.
  func (s *Sender) RequestQuestion(ctx context.Context, params acp.QuestionRequestParams) (*acp.QuestionResult, error) {
-+	if AndroidPrompt != nil {
-+		AndroidPrompt(0, "question")
-+		defer AndroidPrompt(0, "running")
++	if MobilePrompt != nil {
++		MobilePrompt(0, "question")
++		defer MobilePrompt(0, "running")
 +	}
  	if !s.interactive || s.w == nil {
  		return nil, fmt.Errorf("question tool requires streaming responses")

@@ -4,7 +4,7 @@ This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the 
 
 ## Connecting a provider
 
-On Android, you can enter an API key or sign in with a supported provider. Web sign-in opens the provider's page in your browser. Check the server address before connecting, especially if you use a custom endpoint. On iOS, you can enter an API key for OpenAI, Anthropic, NeuralDeep or OpenCode.
+Choose a provider and enter an API key or use a sign-in method it supports. If you choose web sign-in, Coddy opens the provider's page in your browser. Check the server address before connecting, especially if you use a custom endpoint.
 
 Coddy asks for your consent before you connect. Signing in or fetching the model list can send credentials to your provider before your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent in settings. This does not erase data the provider already holds, revoke your credentials or affect reports you send to GitHub.
 
@@ -18,11 +18,7 @@ Only use files you have permission to share. Keep passwords, private keys and co
 
 ## Device storage and notifications
 
-On Android, Coddy stores settings and account files in the app's private directory. Starting with version 1.5.38, Coddy can save provider API keys in plain text in config.yaml. Anyone who can read that file can use those keys. For testing, use a separate key with a spending limit.
-
-If you upgrade from an earlier Android version and do not yet have a config.yaml file, Coddy tries to import your encrypted settings. This can copy your API keys into config.yaml in plain text. The original encrypted file stays in the app's private directory.
-
-On iOS, Coddy encrypts provider settings, including API keys, with a key protected by iOS Keychain. On both platforms, Coddy stores project files and chat history in the app's private directory without additional encryption.
+Coddy stores settings, account files, projects and chat history in the app's private directory. Coddy can save API keys in plain text in config.yaml. Anyone who can read that file can use those keys. For testing, use a separate key with a spending limit.
 
 If you enable notifications, the app can tell you when a task finishes or needs input. The status widget displays the last known task state. These notices do not include prompts or replies. Android can run a foreground service to monitor a task you started.
 
@@ -38,7 +34,7 @@ Posting the issue requires a GitHub account. The issue text and your GitHub user
 
 ## Retention and deletion
 
-Local projects, history and settings have no automatic expiry. To erase them on Android, clear the app's storage in system settings or uninstall it. On iOS, choose Delete App rather than Offload App. A key used to protect settings may remain in iOS Keychain after deletion. Removing the app does not remove your original ZIP file.
+Local projects, history and settings have no automatic expiry. To erase them on Android, clear the app's storage in system settings or uninstall it. On iOS, choose Delete App rather than Offload App. Removing the app does not remove your original ZIP file.
 
 Revoke the API key with your provider to stop further use of that key. Removing local data does not delete requests already sent. Contact your provider about its retention periods and deletion options.
 

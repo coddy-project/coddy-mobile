@@ -38,7 +38,9 @@ defaults:
 jobs:
   build:
     name: ${{ matrix.platform }}
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
+      (inputs.release_platform != 'ios' || vars.MOBILE_IOS_ENABLED == 'true')
     runs-on: ${{ matrix.platform == 'ios' && 'macos-15' || 'ubuntu-24.04' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
@@ -46,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(inputs.release_platform == 'android' && '["android"]' || inputs.release_platform == 'ios' && '["ios"]' || '["android","ios"]') }}
+        platform: ${{ fromJSON(inputs.release_platform == 'ios' && '["ios"]' || inputs.release_platform == 'android' && '["android"]' || vars.MOBILE_IOS_ENABLED == 'true' && '["android","ios"]' || '["android"]') }}
     env:
       ANDROID_NDK_VERSION: '27.3.13750724'
       ANDROID_BUILD_TOOLS_VERSION: '36.1.0'
@@ -188,6 +190,35 @@ jobs:
           cp build/ios/iphonesimulator/libcoddy.{a,h} "$simulator_package/"
           ditto -c -k "$simulator_package" build/ci/coddy-iphonesimulator-arm64.zip
           xcodebuild -version > build/ci/provenance.txt
+
+      - name: Check consent, provider picker and ZIP import on a disposable iPhone
+        if: matrix.platform == 'ios' && github.event_name == 'pull_request'
+        timeout-minutes: 10
+        run: |
+          pair=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          iphones = [(tuple(map(int, runtime.split("iOS-")[-1].split("-"))), runtime, device["deviceTypeIdentifier"])
+                     for runtime, entries in devices.items() if ".SimRuntime.iOS-" in runtime
+                     for device in entries if device.get("deviceTypeIdentifier", "").startswith("com.apple.CoreSimulator.SimDeviceType.iPhone-")]
+          if not iphones or max(iphones)[0] < (17,):
+              sys.exit("No available iPhone simulator with iOS 17 or later")
+          print(*max(iphones)[1:])')
+          read -r runtime device_type <<< "$pair"
+          echo "Testing $device_type on $runtime"
+          udid=$(xcrun simctl create "Coddy CI" "$device_type" "$runtime")
+          trap 'xcrun simctl delete "$udid"' EXIT
+          xcrun simctl bootstatus "$udid" -b
+          ./ios/smoke.sh "$udid"
+
+      - name: Save the simulator screen for review
+        if: always() && matrix.platform == 'ios' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ios-smoke-${{ github.run_attempt }}
+          path: ios/build/smoke/*.png
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Record source revisions and SHA-256 checksums
         env:

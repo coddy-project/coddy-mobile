@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-base=$PWD/build
+root=$PWD
+base=$root/build
 version_ldflag=
 if [[ -n ${VERSION_NAME:-} ]]; then
   [[ $VERSION_NAME =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'VERSION_NAME must be X.Y.Z' >&2; exit 2; }
@@ -16,14 +17,14 @@ if [[ -f cmd/coddy/stock.go ]]; then
     [[ ${SMOKE:-0} != 1 ]] || { echo "Smoke builds require a prototype stage" >&2; exit 1; }
     tags=http,ui,scheduler,memory,gateway,swarm,metrics,browser,desktop,computeruse
     pkg=./cmd/coddy
-elif [[ ${1:-test} == android && ${SMOKE:-0} != 1 ]]; then
-    echo 'Android requires a stock stage. Run stage.sh again.' >&2
+elif [[ ${1:-test} != test && !( ${1:-test} == android && ${SMOKE:-0} == 1 ) ]]; then
+    echo 'Device builds require a stock stage. Run stage.sh again.' >&2
     exit 1
 fi
 case ${1:-test} in
   test)
     if [[ $pkg == ./cmd/coddy ]]; then
-      go test -tags="$tags" -race ./cmd/coddy -run 'TestAndroidStock|TestMigrateMobile|TestProviderConsentRequiresFreshDecision'
+      go test -tags="$tags" -race ./cmd/coddy -run 'TestMobileStock|TestProviderConsentRequiresFreshDecision'
     else
       go test -tags="$tags" -race "$pkg"
     fi ;;
@@ -45,6 +46,9 @@ case ${1:-test} in
     if [[ $1 == iphonesimulator ]]; then target+=-simulator; fi
     export CGO_CFLAGS="-isysroot $(xcrun --sdk "$1" --show-sdk-path) -target $target" CGO_LDFLAGS_ALLOW='-target|arm64-apple-ios.*'
     export CGO_LDFLAGS="$CGO_CFLAGS"
-    go build -tags=http,ui,browser -trimpath -ldflags="$version_ldflag" -buildmode=c-archive -o "$base/ios/$1/libcoddy.a" ./mobileprobe ;;
+    bash "$root/ios/metrics.sh"
+    modfile=go.mod
+    if [[ -f ios.mod ]]; then modfile=ios.mod; fi
+    go build -modfile="$modfile" -tags="$tags" -trimpath -ldflags="$version_ldflag" -buildmode=c-archive -o "$base/ios/$1/libcoddy.a" "$pkg" ;;
   *) echo 'Expected test, android, iphoneos or iphonesimulator' >&2; exit 2 ;;
 esac

@@ -20,8 +20,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 )
 
-// The JNI bridge keeps the same protocol as the native widget and ZIP importer.
-type androidReply struct {
+// The native bridge keeps the same protocol as the native widget and ZIP importer.
+type mobileReply struct {
 	URL      string `json:"url,omitempty"`
 	Token    string `json:"token,omitempty"`
 	Error    string `json:"error,omitempty"`
@@ -31,28 +31,28 @@ type androidReply struct {
 	Revision uint64 `json:"revision"`
 }
 
-type androidRuntime struct {
-	androidReply
+type mobileRuntime struct {
+	mobileReply
 	root    string
 	consent *providerConsent
 	cancel  context.CancelFunc
 	done    chan struct{}
 	mu      sync.Mutex
 	turns   int
-	status  androidReply
+	status  mobileReply
 }
 
-var androidProcess struct {
+var mobileProcess struct {
 	sync.Mutex
-	current *androidRuntime
+	current *mobileRuntime
 }
 
 //export CoddyCall
 func CoddyCall(root, request *C.char) *C.char {
-	reply, err := androidCall(C.GoString(root), C.GoString(request))
+	reply, err := mobileCall(C.GoString(root), C.GoString(request))
 	if err != nil {
-		slog.Error("Android host", "error", err)
-		reply = androidReply{Error: "Coddy could not complete the request"}
+		slog.Error("Mobile host", "error", err)
+		reply = mobileReply{Error: "Coddy could not complete the request"}
 	}
 	data, err := json.Marshal(reply)
 	if err != nil {
@@ -61,24 +61,24 @@ func CoddyCall(root, request *C.char) *C.char {
 	return C.CString(string(data))
 }
 
-func androidCall(root, request string) (androidReply, error) {
+func mobileCall(root, request string) (mobileReply, error) {
 	var req struct {
-		Op, Key string
-		Demo    bool
+		Op   string
+		Demo bool
 	}
 	if err := json.Unmarshal([]byte(request), &req); err != nil {
-		return androidReply{}, err
+		return mobileReply{}, err
 	}
-	androidProcess.Lock()
-	defer androidProcess.Unlock()
-	srv := androidProcess.current
+	mobileProcess.Lock()
+	defer mobileProcess.Unlock()
+	srv := mobileProcess.current
 	if srv != nil {
 		if srv.root != root {
-			return androidReply{}, errors.New("app directory changed")
+			return mobileReply{}, errors.New("app directory changed")
 		}
 		select {
 		case <-srv.done:
-			androidProcess.current = nil
+			mobileProcess.current = nil
 			srv = nil
 		default:
 		}
@@ -91,45 +91,40 @@ func androidCall(root, request string) (androidReply, error) {
 			return srv.status, nil
 		case "import":
 			folder, err := importProject(root)
-			return androidReply{Folder: folder}, err
+			return mobileReply{Folder: folder}, err
 		case "start":
-			return srv.androidReply, nil
+			return srv.mobileReply, nil
 		}
 	}
-	key, err := hex.DecodeString(req.Key)
-	defer clear(key)
-	if req.Op != "start" || req.Demo || err != nil || len(key) != 32 || !filepath.IsAbs(root) {
-		return androidReply{}, errors.New("invalid startup request")
+	if req.Op != "start" || req.Demo || !filepath.IsAbs(root) {
+		return mobileReply{}, errors.New("invalid startup request")
 	}
-	// Android does not set a writable home or temporary directory for JNI.
+	// Confine the embedded server's home and temporary files to the app directory.
 	for name, value := range map[string]string{"HOME": root, "TMPDIR": filepath.Join(root, "tmp"), "CODDY_HOME": filepath.Join(root, "coddy")} {
 		if err := os.MkdirAll(value, 0700); err != nil {
-			return androidReply{}, err
+			return mobileReply{}, err
 		}
 		if err := os.Setenv(name, value); err != nil {
-			return androidReply{}, err
+			return mobileReply{}, err
 		}
 	}
 	if len(os.Args) == 0 {
 		os.Args = []string{"coddy"}
 	}
-	srv, err = launchAndroid(root, key)
+	srv, err := launchMobile(root)
 	if err != nil {
-		return androidReply{}, err
+		return mobileReply{}, err
 	}
-	androidProcess.current = srv
-	return srv.androidReply, nil
+	mobileProcess.current = srv
+	return srv.mobileReply, nil
 }
 
-func launchAndroid(root string, key []byte) (*androidRuntime, error) {
+func launchMobile(root string) (*mobileRuntime, error) {
 	home, project := filepath.Join(root, "coddy"), filepath.Join(root, "project")
 	for _, dir := range []string{home, project} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, err
 		}
-	}
-	if err := migrateMobileSettings(home, project, key); err != nil {
-		return nil, err
 	}
 	consent, err := loadConsent(home, false)
 	if err != nil {
@@ -137,13 +132,13 @@ func launchAndroid(root string, key []byte) (*androidRuntime, error) {
 	}
 	var secret [32]byte
 	rand.Read(secret[:])
-	srv := &androidRuntime{root: root, consent: consent, done: make(chan struct{}), androidReply: androidReply{Token: hex.EncodeToString(secret[:])}}
+	srv := &mobileRuntime{root: root, consent: consent, done: make(chan struct{}), mobileReply: mobileReply{Token: hex.EncodeToString(secret[:])}}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv.cancel = cancel
-	serve.AndroidTurn = srv.turn
-	httpserver.AndroidPrompt = srv.turn
+	serve.MobileTurn = srv.turn
+	httpserver.MobilePrompt = srv.turn
 	bound := make(chan string, 1)
-	ctx = httpserver.WithAndroidHost(ctx, func(addr string, next http.Handler) http.Handler {
+	ctx = httpserver.WithMobileHost(ctx, func(addr string, next http.Handler) http.Handler {
 		select {
 		case bound <- addr:
 		default:
@@ -161,7 +156,7 @@ func launchAndroid(root string, key []byte) (*androidRuntime, error) {
 			}
 		})
 		if failure != nil {
-			slog.Error("Android serve stopped", "error", failure)
+			slog.Error("Mobile serve stopped", "error", failure)
 		}
 	}()
 	timer := time.NewTimer(45 * time.Second)
@@ -185,9 +180,9 @@ func launchAndroid(root string, key []byte) (*androidRuntime, error) {
 	}
 	return srv, nil
 }
-func (s *androidRuntime) stop() { s.cancel(); <-s.done }
+func (s *mobileRuntime) stop() { s.cancel(); <-s.done }
 
-func (s *androidRuntime) turn(delta int, event string) {
+func (s *mobileRuntime) turn(delta int, event string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.turns += delta
@@ -200,7 +195,7 @@ func (s *androidRuntime) turn(delta int, event string) {
 	}
 }
 
-func (s *androidRuntime) guard(addr string, next http.Handler) http.Handler {
+func (s *mobileRuntime) guard(addr string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie("coddy_mobile")
 		origin := r.Header.Get("Origin")

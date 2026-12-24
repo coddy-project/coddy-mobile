@@ -1,17 +1,17 @@
 # Build and test
 
-These instructions build the stock Android profile or the iOS prototype from source. Run commands from the repository root unless a command changes directory. See the [Android host guide](../android/README.md) and [iOS host guide](../ios/README.md) for platform details.
+These instructions build the shared Android and iOS profile from source. Run commands from the repository root unless a command changes directory. See the [Android host guide](../android/README.md) and [iOS host guide](../ios/README.md) for platform details.
 
 ## Source and prerequisites
 
-Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `8467bda729768808c86a48d92428cde4cce03833`. Staging exports that revision, installs UI dependencies with `npm ci` and builds the upstream UI. Linux defaults to the stock Android profile; macOS and `SMOKE=1` default to the prototype profile. Set `CODDY_MOBILE_TARGET=android` or `prototype` to select explicitly. The prototype stage applies `mobile.patch` and includes `engine/`; the Android stage uses `android-core/` and the upstream `cmd/coddy`. It does not modify the upstream checkout. Dependency downloads can require network access.
+Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `572fc01ce1f05236bb7a52176916ad608e876476`. Staging exports that revision, installs UI dependencies with `npm ci` and builds the upstream UI. Linux and macOS default to the stock profile used by both apps; `SMOKE=1` selects the prototype profile. Set `CODDY_MOBILE_TARGET=stock` or `prototype` to select explicitly. The stock stage uses `mobile-core/` and the upstream `cmd/coddy`; the prototype stage applies `mobile.patch` and stages `engine/` as `mobileprobe`. It does not modify the upstream checkout. Dependency downloads can require network access.
 
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent
 ./build-core.sh test
 ```
 
-The test target runs stock Android bridge and migration tests for an Android stage, or the prototype mobile Go tests for a prototype stage, with the race detector. Each default invocation stages a fresh copy under `build/source.*`; `SOURCE` must match the intended profile. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
+The test target runs the stock mobile bridge tests on `./cmd/coddy` for a stock stage, or the prototype mobile Go tests on `./mobileprobe` for a prototype stage, with the race detector. Each default invocation stages a fresh copy under `build/source.*`; `SOURCE` must match the intended profile. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
 
 Before Go embeds `styles.css`, `stage.sh` runs `webview-css.mjs` and checks the permission card styles. Android WebView 113 can lose the color in borders and shadows that use `color-mix()` with a variable. The build moves each affected value into a local CSS variable so WebView resolves it before parsing the shorthand. Re-stage after changing this step.
 
@@ -39,11 +39,11 @@ For Google Play, use the [release AAB instructions](android-release.md). The APK
 
 ### Android provider consent
 
-This legacy test targets the prototype engine and does not verify stock Android. Build the prototype core with `SMOKE=1 ./build-core.sh android`, package a normal host with `SMOKE=0 ./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Grant notification permission to avoid the system prompt. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
+Build the stock core with `./build-core.sh android`, package it with `./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Grant notification permission to avoid the system prompt. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
 
 ### Android smoke test
 
-Use a disposable emulator with a fresh installation. The scripted demo does not contact a live model provider. A smoke build enables demo mode only for emulator fingerprints containing `sdk_gphone`, `generic` or `emulator`; it uses a separate `filesDir/smoke` root but shares the package, keystore key and widget preferences with normal builds.
+Use a disposable emulator with a fresh installation. The scripted demo does not contact a live model provider. A smoke build enables demo mode only for emulator fingerprints containing `sdk_gphone`, `generic` or `emulator`; it uses a separate `filesDir/smoke` root but shares the package and widget preferences with normal builds.
 
 ```sh
 export SOURCE=$(SMOKE=1 CODDY_MOBILE_TARGET=prototype ./stage.sh)
@@ -79,19 +79,19 @@ For a device, use an Apple Developer identity, matching App ID and device provis
 
 The optional widget requires an App Group and separate extension signing. Build with `CODDY_WIDGET_GROUP=group.dev.coddy.mobile ./ios/build.sh iphoneos`, register matching app and extension IDs and profiles, merge the generated group entitlements with each profile's signing entitlements, and sign the extension before the app. The default build omits the extension.
 
-For a split build, run `src=$(CODDY_MOBILE_TARGET=prototype ./stage.sh)` on Linux, copy that staged directory, `build-core.sh` and `ios/` to the Mac preserving their relative layout, and set `SOURCE` to the staged directory on the Mac. Re-stage after source changes.
+For a split build, run `src=$(CODDY_MOBILE_TARGET=stock ./stage.sh)` on Linux, copy that staged directory, `build-core.sh` and `ios/` to the Mac preserving their relative layout, and set `SOURCE` to the staged directory on the Mac. Re-stage after source changes.
 
 ### iOS smoke test
 
-Build the simulator app first, boot a dedicated simulator and run:
+Build the simulator app first, boot a dedicated disposable simulator and run the PR smoke check:
 
 ```sh
 cd ios
 ./smoke.sh <booted-simulator-UUID>
 ```
 
-The simulator-only test resets its isolated `Application Support/Coddy-Smoke` root, starts the scripted demo provider and submits `read README.md` through the PWA. It checks the message, tool target and response, waits up to 180 seconds and saves `ios/build/smoke/read.png` on success. PWA selector and response changes can break the test. Normal launches do not automate the UI; the test code is not compiled for devices.
+The script uninstalls Coddy on the selected simulator. It runs the shared server with an isolated data directory, checks the consent screen and the provider picker, imports a test ZIP, verifies its contents and saves a screenshot under `ios/build/smoke/`. No provider credentials are needed. Device builds exclude the automation code.
 
 ## Next steps
 
-Read [usage](usage.md) for setup, import and background behavior, and [architecture](architecture.md) for the trust boundaries. Smoke tests exercise the demo path, not live provider integration or device signing.
+Read [usage](usage.md) for setup, import and background behavior, and [architecture](architecture.md) for the trust boundaries. Smoke tests do not verify live provider integration or device signing.

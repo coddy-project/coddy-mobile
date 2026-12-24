@@ -11,7 +11,7 @@ const copy = {
     context:
       "To answer your requests, the provider receives your messages, chat history and tool results. These can include source code, images and entire files from imported projects. The provider can see your IP address and may retain requests under its own policy.",
     settings:
-      "Keep secrets out of projects. You can stop future requests in Settings under Privacy policy. This does not erase data already sent.",
+      "Coddy may save API keys in plain text in its private directory. Use a test key with a spending limit. You can withdraw consent in Settings under Privacy policy. This does not erase data already sent.",
     policy: "Privacy policy",
     accept: "Allow and continue",
     decline: "Not now",
@@ -32,7 +32,7 @@ const copy = {
     context:
       "Для ответа провайдер получает Ваши сообщения, историю чата и результаты работы инструментов. В них могут быть исходный код, изображения и целые файлы из импортированных проектов. Провайдер видит Ваш IP-адрес и может хранить запросы по своим правилам.",
     settings:
-      'Не храните секреты в проектах. Чтобы остановить новые запросы, отзовите согласие в настройках в разделе "Политика конфиденциальности". Это не удалит уже отправленные данные.',
+      'Coddy может сохранить API-ключ открытым текстом в закрытом каталоге приложения. Используйте тестовый ключ с лимитом расходов. Отозвать согласие можно в настройках в разделе "Политика конфиденциальности". Это не удалит уже отправленные данные.',
     policy: "Политика конфиденциальности (EN)",
     accept: "Разрешить и продолжить",
     decline: "Не сейчас",
@@ -68,13 +68,13 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
           : {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ accepted, version: 2 }),
+              body: JSON.stringify({ accepted, version: 3 }),
             }),
       });
       if (!response.ok) throw new Error("Consent request failed");
       const result = await response.json();
       if (
-        result.version !== 2 ||
+        result.version !== 3 ||
         typeof result.accepted !== "boolean" ||
         (accepted !== undefined && accepted !== result.accepted)
       )
