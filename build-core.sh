@@ -45,6 +45,9 @@ case ${1:-test} in
     if [[ $1 == iphonesimulator ]]; then target+=-simulator; fi
     export CGO_CFLAGS="-isysroot $(xcrun --sdk "$1" --show-sdk-path) -target $target" CGO_LDFLAGS_ALLOW='-target|arm64-apple-ios.*'
     export CGO_LDFLAGS="$CGO_CFLAGS"
-    go build -tags="$tags" -trimpath -ldflags="$version_ldflag" -buildmode=c-archive -o "$base/ios/$1/libcoddy.a" "$pkg" ;;
+    bash "$base/../ios/metrics.sh"
+    modfile=go.mod
+    if [[ -f ios.mod ]]; then modfile=ios.mod; fi
+    go build -modfile="$modfile" -tags="$tags" -trimpath -ldflags="$version_ldflag" -buildmode=c-archive -o "$base/ios/$1/libcoddy.a" "$pkg" ;;
   *) echo 'Expected test, android, iphoneos or iphonesimulator' >&2; exit 2 ;;
 esac

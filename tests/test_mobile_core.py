@@ -12,7 +12,7 @@ class MobileCoreTest(unittest.TestCase):
         stock = stage / 'cmd/coddy/stock.go'
         stock.parent.mkdir(parents=True)
         stock.touch()
-        for name, body in [('go', 'echo "$@"'), ('xcrun', 'echo /mock-sdk')]:
+        for name, body in [('go', 'if [ "$1" = build ]; then echo "$@"; fi'), ('xcrun', 'echo /mock-sdk')]:
             cmd = stage / name
             cmd.write_text('#!/bin/sh\n' + body + '\n')
             cmd.chmod(0o755)
