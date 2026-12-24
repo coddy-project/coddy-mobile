@@ -2,15 +2,15 @@
 
 ## Play upload signing in GitHub Actions
 
-Download `coddy-mobile-android-X.Y.Z.aab` and its `.aab.sha256` file from the [mobile release](https://github.com/coddy-project/coddy-mobile/releases). Check the digest with `sha256sum -c coddy-mobile-android-X.Y.Z.aab.sha256`. Upload that AAB to Play Console, not the `-unsigned.aab` or the APK. Google signs the APKs delivered to users with the app signing key. The upload key only authenticates bundles sent to Play.
+Download `coddy-mobile-android-X.Y.Z.aab` and its `.aab.sha256` file from the [mobile release](https://github.com/coddy-project/coddy-mobile/releases). Check the digest with `sha256sum -c coddy-mobile-android-X.Y.Z.aab.sha256`. For a manual upload, use that AAB, not the `-unsigned.aab` or the APK. Google signs the APKs delivered to users with the app signing key. The upload key only authenticates bundles sent to Play.
 
 The Android publisher dispatches [Sign Android upload bundle](../.github/workflows/play-upload.yaml) on `main` without waiting for iOS. It checks the release tags and original Actions artifact, validates the application ID, version and debug flag, signs with `jarsigner`, verifies the signature and certificate, and checks that the bundle payload did not change. The signing run has its own status. To sign an existing release or complete a partial upload without overwriting existing files, run this while the original Actions artifact is available (14 days):
 
 ```sh
-gh workflow run play-upload.yaml -R coddy-project/coddy-mobile --ref main -f tag=X.Y.Z -f upload_internal_draft=false
+gh workflow run play-upload.yaml -R coddy-project/coddy-mobile --ref main -f tag=X.Y.Z -f rollout_internal=false
 ```
 
-The command above signs only. For optional draft uploads, follow [Google Play Internal testing](play-internal.md).
+The command above signs only. For automatic rollout to testers, follow [Google Play Internal testing](play-internal.md).
 
 Keep the `play-upload` GitHub environment restricted to the `main` branch. In that environment set the secrets `ANDROID_UPLOAD_KEYSTORE` (base64 PKCS#12), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, plus the variable `ANDROID_UPLOAD_CERT_SHA256` (64 uppercase hex digits, no separators). Verify the fingerprint against the original public upload certificate. Only the signing step receives the secrets. Keep a separate encrypted keystore backup and store the password in a password manager. Neither the keystore nor passwords belong in Git, build artifacts or logs.
 
