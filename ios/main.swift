@@ -5,7 +5,6 @@ import WidgetKit
 import UIKit
 import WebKit
 import Darwin
-import Security
 import UserNotifications
 import UniformTypeIdentifiers
 
@@ -29,40 +28,14 @@ private struct ImportResult: Decodable {
     let error: String?
 }
 
-private func masterKey() throws -> String {
-    let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "dev.coddy.mobile.master-key", kSecAttrAccount as String: "master"]
-    var lookup = query
-    lookup[kSecReturnData as String] = true
-    lookup[kSecMatchLimit as String] = kSecMatchLimitOne
-    var item: CFTypeRef?
-    let status = SecItemCopyMatching(lookup as CFDictionary, &item)
-    var key: Data
-    if status == errSecSuccess {
-        guard let stored = item as? Data, stored.count == 32 else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode)) }
-        key = stored
-    } else if status == errSecItemNotFound {
-        key = Data(count: 32)
-        let randomStatus = key.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
-        guard randomStatus == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(randomStatus)) }
-        var attributes = query
-        attributes[kSecValueData as String] = key
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
-        if addStatus == errSecDuplicateItem { return try masterKey() }
-        guard addStatus == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(addStatus)) }
-    } else {
-        throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-    }
-    return key.map { String(format: "%02x", $0) }.joined()
-}
-
 final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocumentPickerDelegate {
     private var webView: WKWebView!
     private let queue = DispatchQueue(label: "coddy.start")
-    private var origin: URL!
+    private var origin: URL?
     private var rootPath = ""
     private var ready = false
+    private var popup: WKWebView?
+    private var popupDelegate: PopupDelegate?
     private var pendingImports: [URL] = []
     private var pendingPicker = false
     private var statusTimer: Timer?
@@ -74,7 +47,8 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
     #endif
     private var statusInFlight = false
     #if targetEnvironment(simulator)
-    private var smokeSubmitted = false
+    private var smokePhase = 0
+    private var smokeInFlight = false
     private var smokeTimer: Timer?
     #endif
 
@@ -86,7 +60,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             var root = support.appendingPathComponent("Coddy", isDirectory: true)
             #if targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read") {
+            if ProcessInfo.processInfo.arguments.contains("--coddy-smoke") {
                 root = support.appendingPathComponent("Coddy-Smoke", isDirectory: true)
                 if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
             }
@@ -132,16 +106,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
     private func start() {
         queue.async { [weak self] in
             guard let self = self else { return }
-            let key: String
-            do { key = try masterKey() } catch {
-                DispatchQueue.main.async { self.showFailure("Cannot access the device key") }
-                return
-            }
-            var request: [String: Any] = ["op": "start", "key": key]
-            #if targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read") { request["demo"] = true }
-            #endif
-            let result = self.call(request, as: StartResult.self)
+            let result = self.call(["op": "start"], as: StartResult.self)
             DispatchQueue.main.async { self.configure(result) }
         }
     }
@@ -215,7 +180,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         }
     }
 
-    func openImport(_ url: URL) {
+    func openImport(_ url: URL, completion: ((Result<String, Error>) -> Void)? = nil) {
         guard ready else { pendingImports.append(url); return }
         queue.async { [weak self] in
             guard let self = self else { return }
@@ -244,9 +209,15 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
                 guard let folder = result.folder, !folder.isEmpty, result.error == nil else {
                     throw NSError(domain: "CoddyImport", code: 1, userInfo: [NSLocalizedDescriptionKey: result.error ?? "Import failed"])
                 }
-                DispatchQueue.main.async { self.alert("Import complete", "Project folder: \(folder)") }
+                DispatchQueue.main.async {
+                    if let completion = completion { completion(.success(folder)) }
+                    else { self.alert("Import complete", "Project folder: \(folder)") }
+                }
             } catch {
-                DispatchQueue.main.async { self.alert("Import failed", error.localizedDescription) }
+                DispatchQueue.main.async {
+                    if let completion = completion { completion(.failure(error)) }
+                    else { self.alert("Import failed", error.localizedDescription) }
+                }
             }
         }
     }
@@ -292,7 +263,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         origin = url
         ready = true
         #if targetEnvironment(simulator)
-        let isSmokeTest = ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read")
+        let isSmokeTest = ProcessInfo.processInfo.arguments.contains("--coddy-smoke")
         #else
         let isSmokeTest = false
         #endif
@@ -321,6 +292,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
             controller.add(list)
             let config = WKWebViewConfiguration()
             config.userContentController = controller
+            config.preferences.javaScriptCanOpenWindowsAutomatically = true
             config.websiteDataStore = .nonPersistent()
             guard let cookie = HTTPCookie(properties: [.name: "coddy_mobile", .value: token, .domain: "127.0.0.1", .path: "/", .version: 0, .init("HttpOnly"): "TRUE", .init("SameSite"): "Strict"]), cookie.isHTTPOnly else {
                 self.showFailure("Cannot create session cookie")
@@ -345,19 +317,42 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
     }
 
     private func loadHome() {
-        var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "lang", value: "ru")]
+        guard let origin = origin, var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return }
+        components.queryItems = [URLQueryItem(name: "lang", value: Locale.preferredLanguages.first?.lowercased().hasPrefix("ru") == true ? "ru" : "en")]
         webView.load(URLRequest(url: components.url!))
     }
 
     private func isAllowed(_ url: URL?) -> Bool {
-        guard let url = url else { return false }
+        guard let url = url, let origin = origin else { return false }
         return url.scheme == "http" && url.host == "127.0.0.1" && url.port == origin.port && url.user == nil && url.password == nil
+    }
+
+    private func externalURL(_ url: URL?) -> URL? {
+        guard let url = url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", let host = parts.host?.lowercased(),
+              parts.user == nil, parts.password == nil, parts.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
+        let normalized = host.hasSuffix(".") ? String(host.dropLast()) : host
+        guard normalized.contains("."), !normalized.hasSuffix(".localhost"), !normalized.hasSuffix(".local"),
+              normalized.range(of: "^[0-9.]+$", options: .regularExpression) == nil else { return nil }
+        return url
+    }
+
+    private func openExternal(_ url: URL, gesture: Bool) {
+        let open = { UIApplication.shared.open(url, options: [:]) { success in
+            if !success { self.alert("Cannot open browser", "No browser is available to open this link.") }
+        } }
+        if gesture { open(); return }
+        guard presentedViewController == nil else { return }
+        let confirmation = UIAlertController(title: nil, message: "Open this link in your browser?\n\n\(url.absoluteString)", preferredStyle: .alert)
+        confirmation.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        confirmation.addAction(UIAlertAction(title: "Open", style: .default) { _ in open() })
+        present(confirmation, animated: true)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadHome() }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let origin = origin else { decisionHandler(.cancel); return }
         let frameOrigin = navigationAction.sourceFrame.securityOrigin
         if navigationAction.navigationType == .linkActivated, navigationAction.request.httpMethod == "GET",
            navigationAction.sourceFrame.isMainFrame,
@@ -370,6 +365,20 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
             if presentedViewController == nil { present(ReportViewController(), animated: true) }
             return
         }
+        if navigationAction.targetFrame == nil, navigationAction.sourceFrame.isMainFrame,
+           frameOrigin.protocol == "http", frameOrigin.host == "127.0.0.1", frameOrigin.port == origin.port,
+           navigationAction.request.httpMethod == "GET",
+           (navigationAction.request.url == nil || navigationAction.request.url?.absoluteString == "about:blank" || externalURL(navigationAction.request.url) != nil) {
+            decisionHandler(.allow)
+            return
+        }
+        if navigationAction.sourceFrame.isMainFrame, navigationAction.targetFrame?.isMainFrame == true,
+           frameOrigin.protocol == "http", frameOrigin.host == "127.0.0.1", frameOrigin.port == origin.port,
+           navigationAction.request.httpMethod == "GET", let url = externalURL(navigationAction.request.url) {
+            decisionHandler(.cancel)
+            openExternal(url, gesture: navigationAction.navigationType == .linkActivated)
+            return
+        }
         decisionHandler(navigationAction.targetFrame != nil && isAllowed(navigationAction.request.url) ? .allow : .cancel)
     }
 
@@ -377,50 +386,115 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         decisionHandler(isAllowed(navigationResponse.response.url) ? .allow : .cancel)
     }
 
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        let source = navigationAction.sourceFrame.securityOrigin
+        guard let origin = origin, webView === self.webView, navigationAction.sourceFrame.isMainFrame,
+              source.protocol == "http", source.host == "127.0.0.1", source.port == origin.port,
+              navigationAction.request.httpMethod == "GET", popup == nil else { return nil }
+        let gesture = navigationAction.navigationType == .linkActivated
+        if let url = externalURL(navigationAction.request.url) {
+            openExternal(url, gesture: gesture)
+            return nil
+        }
+        guard navigationAction.request.url == nil || navigationAction.request.url?.absoluteString == "about:blank" else { return nil }
+        let delegate = PopupDelegate { [weak self] url in
+            guard let self = self else { return }
+            self.popup = nil
+            self.popupDelegate = nil
+            if let url = self.externalURL(url) { self.openExternal(url, gesture: gesture) }
+        }
+        let popup = WKWebView(frame: .zero, configuration: configuration)
+        popup.navigationDelegate = delegate
+        self.popupDelegate = delegate
+        self.popup = popup
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak popup] in
+            if let self = self, let popup = popup, self.popup === popup {
+                self.popup = nil
+                self.popupDelegate = nil
+            }
+        }
+        return popup
+    }
 
     #if targetEnvironment(simulator)
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard ProcessInfo.processInfo.arguments.contains("--coddy-smoke-read"), smokeTimer == nil else { return }
+        guard ProcessInfo.processInfo.arguments.contains("--coddy-smoke"), smokeTimer == nil else { return }
         smokeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.smokeStep() }
     }
 
     private func smokeStep() {
-        let script = smokeSubmitted ? """
-        (() => {
-          const user = [...document.querySelectorAll('[data-testid="user-message-body"]')].some(e => e.textContent.includes('read README.md'));
-          const read = [...document.querySelectorAll('[data-testid="tool-summary-target"]')].some(e => e.textContent.includes('README.md'));
-          const reply = [...document.querySelectorAll('.msg-assistant')].some(e => e.textContent.includes('Coddy Mobile'));
-          return user && read && reply && !document.querySelector('[data-testid="tool-failed-marker"]') && !document.querySelector('#btn-send.composer-send-stop');
-        })()
-        """ : """
-        (() => {
-          const input = document.querySelector('textarea#composer');
-          const button = document.querySelector('#btn-send');
-          if (!input || input.disabled || !button || button.classList.contains('composer-send-stop')) return false;
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'read README.md');
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          return true;
-        })()
-        """
+        guard !smokeInFlight, smokePhase < 3 else { return }
+        smokeInFlight = true
+        let script: String
+        switch smokePhase {
+        case 0:
+            script = """
+            (() => {
+              const screen = document.querySelector('.mobile-consent');
+              const allow = screen?.querySelector('button.allow');
+              if (!allow || allow.disabled || document.querySelector('[data-testid="provider-picker-dialog"]')) return false;
+              return !!screen.querySelector('h1') && !!screen.querySelector('.policy-link');
+            })()
+            """
+        case 1:
+            script = """
+            (() => {
+              const allow = document.querySelector('.mobile-consent button.allow:not(:disabled)');
+              if (!allow) return false;
+              allow.click();
+              return true;
+            })()
+            """
+        default:
+            script = """
+            (() => {
+              const picker = document.querySelector('[data-testid="provider-picker-dialog"]');
+              const cards = picker?.querySelectorAll('[data-testid^="provider-card-"]');
+              const secrets = picker?.querySelectorAll('input[type="password"], [data-testid="provider-api-key"]');
+              return !!picker && !!cards && cards.length > 0 && [...(secrets || [])].every(input => !input.value);
+            })()
+            """
+        }
         webView.evaluateJavaScript(script) { [weak self] value, _ in
-            guard let self = self, value as? Bool == true else { return }
-            if !self.smokeSubmitted {
-                self.webView.evaluateJavaScript("(() => { const b = document.querySelector('#btn-send:not(:disabled)'); if (!b) return false; b.click(); return true; })()") { [weak self] value, _ in
-                    if value as? Bool == true { self?.smokeSubmitted = true }
-                }
-            } else {
+            guard let self = self else { return }
+            self.smokeInFlight = false
+            guard value as? Bool == true else { return }
+            self.smokePhase += 1
+            if self.smokePhase == 3 {
                 self.smokeTimer?.invalidate()
                 self.smokeTimer = nil
-                do {
-                    try "ok\n".write(toFile: self.rootPath + "/ios-smoke-result", atomically: true, encoding: .utf8)
-                } catch {
-                    self.showFailure("Cannot write smoke test result")
+                let fixture = URL(fileURLWithPath: self.rootPath).deletingLastPathComponent().appendingPathComponent("coddy-smoke-fixture.zip")
+                self.openImport(fixture) { result in
+                    do {
+                        let folder = try result.get()
+                        let imported = URL(fileURLWithPath: self.rootPath).appendingPathComponent("project").appendingPathComponent(folder).appendingPathComponent("smoke.txt")
+                        guard try String(contentsOf: imported, encoding: .utf8) == "Coddy offline import smoke\n" else { throw ImportError.copyFailed }
+                        try "ok\n".write(toFile: self.rootPath + "/ios-smoke-result", atomically: true, encoding: .utf8)
+                    } catch {
+                        NSLog("Smoke import failed: %@", error.localizedDescription)
+                    }
                 }
             }
         }
     }
     #endif
+}
+
+private final class PopupDelegate: NSObject, WKNavigationDelegate {
+    private let finish: (URL?) -> Void
+    init(finish: @escaping (URL?) -> Void) { self.finish = finish }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.request.url?.absoluteString == "about:blank" {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+            finish(action.targetFrame?.isMainFrame == true && action.request.httpMethod == "GET" ? action.request.url : nil)
+        }
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(response.response.url?.absoluteString == "about:blank" ? .allow : .cancel)
+    }
 }
 
 private final class ReportViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {

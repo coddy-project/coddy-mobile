@@ -5,15 +5,17 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/external/swarm"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestAndroidStockServe(t *testing.T) {
+func TestMobileStockServe(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
-	srv, err := launchAndroid(root, make([]byte, 32))
+	srv, err := launchMobile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +45,7 @@ func TestAndroidStockServe(t *testing.T) {
 	get("coddy/mobile/consent", true, 200)
 	get("coddy/config/schema", true, 403)
 	decide := func(value string) {
-		req, err := http.NewRequest("PUT", srv.URL+"coddy/mobile/consent", strings.NewReader(`{"accepted":`+value+`,"version":2}`))
+		req, err := http.NewRequest("PUT", srv.URL+"coddy/mobile/consent", strings.NewReader(`{"accepted":`+value+`,"version":3}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,22 +84,33 @@ func TestAndroidStockServe(t *testing.T) {
 	get("coddy/providers/codex/codex-auth", true, 403)
 }
 
-func TestAndroidStockRestart(t *testing.T) {
+func TestMobileStockRestart(t *testing.T) {
 	root := t.TempDir()
 	for _, key := range []string{"HOME", "TMPDIR", "CODDY_HOME"} {
 		t.Setenv(key, root)
 	}
-	defer func() { androidProcess.current = nil }()
+	defer func() { mobileProcess.current = nil }()
+	home := filepath.Join(root, "coddy")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(home, "mobile-settings.enc")
+	if err := os.WriteFile(legacy, []byte("unreadable"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var last string
 	for range 2 {
-		reply, err := androidCall(root, `{"op":"start","key":"`+strings.Repeat("00", 32)+`"}`)
+		reply, err := mobileCall(root, `{"op":"start"}`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		androidProcess.current.stop()
+		mobileProcess.current.stop()
 		if reply.Token == last {
 			t.Fatal("stale runtime")
 		}
 		last = reply.Token
+		if data, err := os.ReadFile(legacy); err != nil || string(data) != "unreadable" {
+			t.Fatal("unexpected modification of a test file")
+		}
 	}
 }

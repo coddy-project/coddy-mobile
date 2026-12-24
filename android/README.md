@@ -47,9 +47,9 @@ ANDROID_HOME="$HOME/Android/Sdk" \
 
 ## Runtime contract
 
-The normal Android profile starts the stock `cmd/coddy` server through JNI, with every shipped build tag except `cli`. It serves the stock SPA and uses normal provider authentication and configuration. The app stores `config.yaml` and account credentials in private app storage and attempts a one-time import of old mobile settings. Supported web sign-in opens an external HTTPS browser. Do not infer encryption, isolation, background execution or support for every desktop OS feature from this profile.
+Android uses JNI to start the same `cmd/coddy` server as iOS, with the `http,ui,scheduler,memory,gateway,swarm,metrics,browser,desktop,computeruse` build tags. It serves the stock SPA and uses normal provider authentication and configuration. The app stores `config.yaml` and account credentials in private app storage, where API keys can persist in plain text. Supported web sign-in opens an external HTTPS browser. Do not infer encryption, isolation, background execution or support for every desktop OS feature from this profile.
 
-The explicit prototype and emulator smoke profiles use the older mobile engine. Their settings, restrictions and host integration differ from stock Android; see [architecture](../docs/architecture.md).
+Only the Android emulator smoke profile uses the older mobile engine (`mobileprobe`). Its settings, restrictions and host integration differ from the stock profile; see [architecture](../docs/architecture.md).
 
 ## JNI and UTF-8
 
@@ -94,7 +94,7 @@ adb shell pm grant dev.coddy.mobile android.permission.POST_NOTIFICATIONS  # API
 adb shell am start -n dev.coddy.mobile/.MainActivity
 ```
 
-Unset `SOURCE` before building the stock Android profile again. On an emulator whose `Build.FINGERPRINT` contains `sdk_gphone`, `generic` or `emulator`, this build passes `demo:true` in the native start request and uses the private `filesDir/smoke` root for start, status and import. It does not expose a JavaScript interface or use a marker file. On other fingerprints, even a smoke build uses the normal root and does not request demo mode. Use a disposable emulator: the app package and AndroidKeyStore key are shared with normal builds, and installation with `-r` retains app data. Grant notifications before launch to avoid the runtime prompt; on pre-33 emulators omit the grant. Widget snapshots are shared with the app package and can remain stale across build changes.
+Unset `SOURCE` before building the stock Android profile again. On an emulator whose `Build.FINGERPRINT` contains `sdk_gphone`, `generic` or `emulator`, this build passes `demo:true` in the native start request and uses the private `filesDir/smoke` root for start, status and import. It does not expose a JavaScript interface or use a marker file. On other fingerprints, even a smoke build uses the normal root and does not request demo mode. Use a disposable emulator: the app package is shared with normal builds, and installation with `-r` retains app data. Grant notifications before launch to avoid the runtime prompt; on pre-33 emulators omit the grant. Widget snapshots are shared with the app package and can remain stale across build changes.
 
 From the repository root, run `python3 tests/android_smoke.py emulator-5590 --issues` with your emulator serial to check the public warning, load GitHub sign-in inside the app and return to the same answer. This optional check contacts GitHub but never signs in or submits an issue. Omit `--issues` for the offline smoke test.
 

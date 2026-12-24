@@ -4,18 +4,18 @@ Coddy Mobile is a prototype. The agent runs on the device, while the selected pr
 
 ## Start a conversation
 
-On Android, configure a provider in the standard Coddy interface. Supported web sign-in opens an external browser over HTTPS. The app stores a normal `config.yaml` and account credentials in its private storage, and attempts a one-time import of legacy mobile settings. Check the provider and model before sending a request.
+On Android and iOS, review the provider consent disclosure, then configure a provider in the standard Coddy interface. Supported web sign-in opens an external browser over HTTPS. The app stores a normal `config.yaml` and account credentials in its private storage; API keys can persist there in plain text, so use a test key with a spending limit. Check the provider and model before sending a request.
 
-On iOS, the prototype asks for provider consent and supports literal API keys for OpenAI, Anthropic, NeuralDeep and OpenCode at its approved endpoints. It does not support OAuth, ACP, shell credentials, custom endpoints or proxies. The Android smoke profile uses the same prototype engine.
+The restricted prototype engine, with its fixed provider list and literal API keys, is used only by the Android emulator smoke build.
 
-Prompts and project contents read into context can be sent to a provider. Use test data and review the [mobile privacy policy](https://coddy.dev/privacy/mobile/) and the provider's terms. Imports share a workspace; they are not separate security boundaries. There is no project export. Do not assume that app-private data or credentials are encrypted by the Android profile. See [architecture](architecture.md) for profile differences.
+Prompts and project contents read into context can be sent to a provider. Use test data and review the [mobile privacy policy](https://coddy.dev/privacy/mobile/) and the provider's terms. Imports share a workspace; they are not separate security boundaries. There is no project export. Do not assume that app-private data or credentials are encrypted by either app. See [architecture](architecture.md) for profile differences.
 
 <img src="assets/android-start.png" alt="Coddy Mobile start screen on Android" width="260">
 <img src="assets/ios-read.png" alt="Coddy Mobile reading the sample README on iOS" width="260">
 
 ## Import a project ZIP
 
-The following describes the prototype importer. Verify the flow on the Android build you use.
+The importer is shared by both platforms. Verify the flow on the build you use.
 
 - **Android phones:** long-press the web page, choose **Import project ZIP**, then select a file in the system document picker.
 - **Android desktop and Chromebooks:** click **Import ZIP** or press **Ctrl+O** to open the system picker. You can also drag a single ZIP from a file manager onto the import bar if the file manager grants read access. The shortcut works even when the bar is hidden. In desktop mode the web view keeps its own text selection and context menu.
@@ -39,6 +39,6 @@ The launcher uses the Coddy ring. On Android the launcher applies its own shape.
 
 ## Status widgets
 
-The prototype has Android and optional iOS status widgets. Their snapshots can become stale; they do not run an independent agent. Verify widget behavior on the build and device in use.
+The app has Android and optional iOS status widgets. Their snapshots can become stale; they do not run an independent agent. Verify widget behavior on the build and device in use.
 
 See the [Android guide](../android/README.md), [iOS guide](../ios/README.md), and [build instructions](build.md) for platform setup and testing.

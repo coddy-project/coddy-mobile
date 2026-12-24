@@ -13,8 +13,8 @@ import (
 )
 
 // A change to the recipients or the disclosure requires fresh consent.
-const consentVersion = 2
-const consentRecord = "coddy-provider-consent-v2\n"
+const consentVersion = 3
+const consentRecord = "coddy-provider-consent-v3\n"
 
 // Native hosts run one runtime per process. The transport check also covers
 // background calls and new retries of a turn started before withdrawal.

@@ -189,6 +189,27 @@ jobs:
           ditto -c -k "$simulator_package" build/ci/coddy-iphonesimulator-arm64.zip
           xcodebuild -version > build/ci/provenance.txt
 
+      - name: Check consent, provider picker and ZIP import on a disposable iPhone
+        if: matrix.platform == 'ios' && github.event_name == 'pull_request'
+        timeout-minutes: 10
+        run: |
+          device_type=$(xcrun simctl list devicetypes -j | python3 -c '
+          import json, sys
+          print(next(item["identifier"] for item in reversed(json.load(sys.stdin)["devicetypes"]) if item["name"].startswith("iPhone ")))')
+          udid=$(xcrun simctl create "Coddy CI" "$device_type")
+          trap 'xcrun simctl delete "$udid"' EXIT
+          xcrun simctl bootstatus "$udid" -b
+          ./ios/smoke.sh "$udid"
+
+      - name: Save the simulator screen for review
+        if: always() && matrix.platform == 'ios' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ios-smoke-${{ github.run_attempt }}
+          path: ios/build/smoke/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Record source revisions and SHA-256 checksums
         env:
           AGENT_REVISION: ${{ steps.agent.outputs.revision }}

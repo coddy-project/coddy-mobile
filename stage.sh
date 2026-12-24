@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=${CODDY_AGENT_SHA:-8467bda729768808c86a48d92428cde4cce03833}
+revision=${CODDY_AGENT_SHA:-572fc01ce1f05236bb7a52176916ad608e876476}
 if [[ ! $revision =~ ^[0123456789abcdef]{40}$ ]]; then
     echo 'CODDY_AGENT_SHA must be a full lowercase 40-hex commit SHA' >&2
     exit 2
@@ -19,22 +19,20 @@ if [[ $(git -C "$agent" cat-file -t "$revision") != commit ]]; then
     echo 'Selected agent revision must exist as a commit in CODDY_AGENT' >&2
     exit 1
 fi
-profile=${CODDY_MOBILE_TARGET:-}
-if [[ -z $profile ]]; then
-    if [[ $(uname -s) == Darwin || ${SMOKE:-0} == 1 ]]; then profile=prototype; else profile=android; fi
-fi
-case $profile in android|prototype) ;; *) echo 'Unknown mobile profile' >&2; exit 2 ;; esac
+profile=${CODDY_MOBILE_TARGET:-stock}
+if [[ ${SMOKE:-0} == 1 ]]; then profile=prototype; fi
+case $profile in stock|prototype) ;; *) echo 'Unknown mobile profile' >&2; exit 2 ;; esac
 mkdir -p build
 stage=$(mktemp -d build/source.XXXXXXXX)
 git -C "$agent" archive "$revision" go.mod go.sum internal external sdk docs | tar -xf - -C "$stage" --exclude='docs/assets/*'
 git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-logo-mark-flat-alert.svg,favicon-32.png,favicon.ico,apple-touch-icon.png} | tar -xf - -C "$stage"
-if [[ $profile == android ]]; then
+if [[ $profile == stock ]]; then
     git -C "$agent" archive "$revision" cmd/coddy | tar -xf - -C "$stage"
-    (cd "$stage" && patch -p1 -F0 -f >&2) < android-core/host.patch
-    cp android-core/http.go "$stage/external/httpserver/android_host.go"
+    (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/host.patch
+    cp mobile-core/http.go "$stage/external/httpserver/mobile_host.go"
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
-    cp android-core/{stock,stock_test,migration,migration_test}.go "$stage/cmd/coddy/"
-    bash tests/android-stock.sh "$stage" "$revision" >&2
+    cp mobile-core/{stock,stock_test}.go "$stage/cmd/coddy/"
+    bash tests/mobile-stock.sh "$stage" "$revision" >&2
 else
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile.patch
 fi
@@ -54,7 +52,7 @@ cp webview-css.mjs tests/webview-css.test.mjs "$stage/external/ui/"
 (
     cd "$stage/external/ui"
     npm ci --no-fund --no-audit
-    if [[ $profile == android ]]; then
+    if [[ $profile == stock ]]; then
         npm test -- src/ui/onboarding src/MobilePrivacy.test.tsx
     else
         npm test -- src/ui/onboarding/mobilePicker.test.tsx src/MobilePrivacy.test.tsx
