@@ -1,10 +1,12 @@
-Last updated 23 December 2026
+Last updated 24 December 2026
 
 This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the Coddy Project. You do not need a Coddy account. The agent runs on your device and connects directly to the AI provider you choose.
 
 ## Connecting a provider
 
-You select a provider and may enter a key or sign in. Check the endpoint, especially for custom servers. Coddy uses your credentials to authenticate provider requests and asks for your consent before the first request, whether it lists available models or sends a turn. Looking up available models can send your key before you send your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent to stop future requests. Withdrawal does not change records the provider already holds, and it does not affect reports you send voluntarily.
+On Android, you can enter an API key or sign in with a supported provider. Web sign-in opens the provider's page in your browser. Check the server address before connecting, especially if you use a custom endpoint. On iOS, you can enter an API key for OpenAI, Anthropic, NeuralDeep or OpenCode.
+
+Coddy asks for your consent before you connect. Signing in or fetching the model list can send credentials to your provider before your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent in settings. This does not erase data the provider already holds, revoke your credentials or affect reports you send to GitHub.
 
 ## Projects and conversations
 
@@ -16,7 +18,11 @@ Only use files you have permission to share. Keep passwords, private keys and co
 
 ## Device storage and notifications
 
-Android uses the standard Coddy configuration and account files in app-private storage. API keys may be stored in config.yaml. Upgrading imports the previous encrypted settings into this directory. The iOS prototype encrypts settings with a Keychain-protected key. Project files and chat history are ordinary files in app-private storage. They do not have this additional layer of encryption.
+On Android, Coddy stores settings and account files in the app's private directory. Starting with version 1.5.38, Coddy can save provider API keys in plain text in config.yaml. Anyone who can read that file can use those keys. For testing, use a separate key with a spending limit.
+
+If you upgrade from an earlier Android version and do not yet have a config.yaml file, Coddy tries to import your encrypted settings. This can copy your API keys into config.yaml in plain text. The original encrypted file stays in the app's private directory.
+
+On iOS, Coddy encrypts provider settings, including API keys, with a key protected by iOS Keychain. On both platforms, Coddy stores project files and chat history in the app's private directory without additional encryption.
 
 If you enable notifications, the app can tell you when a task finishes or needs input. The status widget displays the last known task state. These notices do not include prompts or replies. Android can run a foreground service to monitor a task you started.
 

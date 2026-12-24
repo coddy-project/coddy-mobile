@@ -2,6 +2,14 @@
 
 Use [the release bundle instructions](android-release.md), not a debug APK. Check the listing name, application ID `dev.coddy.mobile`, territories and developer contact against the final bundle and [privacy policy](https://coddy.dev/privacy/mobile/). Do not send a release for review until each gate below passes.
 
+## Android credential storage before Production
+
+**Block Production while provider secrets can persist in plain text.** Use disposable, spending-limited credentials for internal tests. Android 1.5.38 and 1.5.39 can copy keys from encrypted settings into `config.yaml` on first launch after an upgrade.
+
+- Protect provider keys and sign-in tokens with Android Keystore-backed encryption. Keep only references in configuration. Resolve secrets for the intended provider at request time, without exporting them to child processes.
+- Test clean installs and upgrades from both `mobile-settings.enc` and plain-text `config.yaml`. Exercise interrupted migration, restart, sign-out and key removal. Verify the migrated credentials work before removing old copies. Check configuration backups, logs, exports and child environments for secrets.
+- Update the offline and published policies and recheck Play Data safety against the shipping build before lifting this restriction.
+
 ## Before review
 
 - Publish the matching privacy policy. Test the response flag, public warning, GitHub sign-in (including two-factor authentication), issue creation and return to chat on the shipping build. Verify that Coddy sends no answer, chat or credentials to GitHub. Assign reviewers for incoming issues. A public GitHub account requirement can prevent some users from reporting. Do not assume that an embedded page alone satisfies Google Play. If a user cannot report without leaving the app, resolve this before submission.
