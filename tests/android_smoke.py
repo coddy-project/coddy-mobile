@@ -64,7 +64,9 @@ wait_for('без доступа к сети')
 screenshot('read')
 
 if args.issues:
-    tap(wait_for('Пожаловаться на ответ' if russian else 'Report response'))
+    tap(wait_for('Ещё' if russian else 'More'))
+    tap(wait_for('Настройки' if russian else 'Settings'))
+    tap(wait_for('Сообщить об ошибке' if russian else 'Report a bug'))
     wait_for('видны всем' if russian else 'issues are public')
     screenshot('issue-warning')
     tap(wait_for('Открыть GitHub' if russian else 'Open GitHub'))
@@ -74,6 +76,7 @@ if args.issues:
     if not any('ResumedActivity' in line and package + '/.IssueActivity' in line for line in top.splitlines()):
         raise RuntimeError('GitHub is not inside the report activity')
     tap(wait_for('Закрыть' if russian else 'Close'))
+    tap(wait_for('Закрыть настройки' if russian else 'Close settings'))
     wait_for('без доступа к сети')
     xml = adb('exec-out', 'uiautomator', 'dump', '/dev/tty')
     if b'</hierarchy>' not in xml or ('Открыть GitHub' if russian else 'Open GitHub').encode() in xml:

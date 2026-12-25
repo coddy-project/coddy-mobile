@@ -1,4 +1,4 @@
-Last updated 24 December 2026
+Last updated 25 December 2026
 
 This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the Coddy Project. You do not need a Coddy account. By default the agent runs on your device and connects directly to the AI provider you choose. On Android you can instead connect to a remote agent.
 
@@ -32,7 +32,7 @@ Coddy Mobile does not sell personal data or use your prompts or files for advert
 
 ## Reports to the Coddy Project
 
-You can flag a finished answer to report it to the Coddy Project. The flag first warns you that the report will be public. Only when you confirm does the app open https://github.com/coddy-project/coddy-mobile/issues/new in a separate embedded WebView. Nothing is sent on its own, and the issue form is not prefilled with your chat history, the answer or your API keys. Your AI provider is not involved.
+In Settings, tap Report a bug to contact the Coddy Project. The app warns you that your report will be public. Only when you confirm does the app open https://github.com/coddy-project/coddy-mobile/issues/new in a separate embedded WebView. Nothing is sent on its own, and the issue form is not prefilled with your chat history, the answer or your API keys. Your AI provider is not involved.
 
 No GitHub content loads until you open the report. When the page opens, GitHub receives your IP address, connection data and cookies. On Android 8, GitHub cookies may remain stored after the WebView closes. On iOS the WebView uses nonpersistent storage.
 
