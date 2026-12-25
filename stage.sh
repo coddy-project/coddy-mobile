@@ -30,6 +30,14 @@ if [[ $profile == stock ]]; then
     git -C "$agent" archive "$revision" cmd/coddy | tar -xf - -C "$stage"
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/host.patch
     cp mobile-core/http.go "$stage/external/httpserver/mobile_host.go"
+    if [[ -f $stage/internal/session/attention.go ]]; then
+        cp mobile-core/attention.go "$stage/external/httpserver/mobile_attention.go"
+        cp mobile-core/attention_test.go "$stage/cmd/coddy/mobile_attention_test.go"
+    else
+        # The pinned agent predates shared attention. Remove with the next pin that includes it.
+        (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/legacy-attention.patch
+        cp mobile-core/legacy_attention.go "$stage/external/httpserver/mobile_attention.go"
+    fi
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
     cp mobile-core/{stock,stock_test}.go "$stage/cmd/coddy/"
     bash tests/mobile-stock.sh "$stage" "$revision" >&2

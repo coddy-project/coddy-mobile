@@ -55,6 +55,8 @@ Only the Android emulator smoke profile uses the older mobile engine (`mobilepro
 
 The stock UI can connect to a direct remote agent through **Environment > Connect to**. HTTPS requires an Android-trusted certificate; HTTP is limited to a phone loopback address used for an SSH local forward. A native confirmation is required per activity. The remote server needs bearer authentication and CORS permission for the phone WebView loopback origin. Disconnect returns to the local environment but does not revoke the token or necessarily remove its WebView local-storage copy. For configuration, an SSH example and security limitations, see [usage](../docs/usage.md#connect-to-a-remote-agent-on-android) and [architecture](../docs/architecture.md#web-hosts-and-platform-restrictions).
 
+When Android observes an active turn on the approved remote, its foreground service can continue monitoring in the background for up to 10 minutes. The native client calls `GET /coddy/attention` with the selected bearer token held only in memory. It does not forward cookies, follow redirects, or put credentials in service intents. The endpoint supplies only an activity flag, revision and generic event. Opening a connection does not announce a prior completion or failure. An agent without the endpoint still works in the UI, but cannot provide remote turn notifications. The Android status widget remains local.
+
 ## JNI and UTF-8
 
 The Java side converts strings to and from UTF-8 byte arrays with `StandardCharsets.UTF_8`; it does not use JNI modified UTF-8. This preserves valid 4-byte UTF-8 sequences such as supplementary-plane emoji.

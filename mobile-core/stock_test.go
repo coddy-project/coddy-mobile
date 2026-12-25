@@ -104,6 +104,10 @@ func TestMobileStockRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		status, err := mobileCall(root, `{"op":"status"}`)
+		if err != nil || status.Event != "idle" || status.Active || status.Revision != 0 {
+			t.Fatalf("native status after start: %+v, %v", status, err)
+		}
 		mobileProcess.current.stop()
 		if reply.Token == last {
 			t.Fatal("stale runtime")

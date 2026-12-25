@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.SystemClock;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.view.Gravity;
@@ -68,30 +69,46 @@ public final class MainActivity extends Activity {
     private LinearLayout container;
     private LinearLayout importBar;
     private boolean visible;
-    private boolean wasActive;
     private boolean coreStarted;
+    private boolean statusPending;
+    private RemoteAttention.Source ownedRemote;
     private final Runnable statusPoll = new Runnable() {
         @Override public void run() {
-            if (!visible || !coreStarted) return;
+            if (!visible || !coreStarted || activityDestroyed || statusPending) return;
+            RemoteAttention.Source source = RemoteAttention.current();
+            long generation = source.monitoring.idleGeneration();
+            statusPending = true;
             worker.execute(() -> {
-                try {
-                    byte[] response = CoddyNative.call(RuntimeConfig.root(MainActivity.this).getAbsolutePath().getBytes(StandardCharsets.UTF_8), "{\"op\":\"status\"}".getBytes(StandardCharsets.UTF_8));
-                    JSONObject status = new JSONObject(new String(response, StandardCharsets.UTF_8));
-                    boolean active = status.getBoolean("active");
-                    StatusWidget.updateSnapshot(MainActivity.this, status);
-                    mainHandler.post(() -> {
-                        if (!visible || activityDestroyed) return;
-                        if (active && !wasActive) {
-                            try { startForegroundService(new Intent(MainActivity.this, TurnService.class)); }
-                            catch (RuntimeException ignored) { /* Background execution is optional. */ }
-                        }
-                        wasActive = active;
-                        mainHandler.postDelayed(statusPoll, 2000);
-                    });
-                } catch (Exception e) { mainHandler.postDelayed(statusPoll, 5000); }
+                TurnStatus status = null;
+                try { status = TurnStatus.read(MainActivity.this, source); }
+                catch (Exception unavailable) { /* Retry without acting on an invalid snapshot. */ }
+                final TurnStatus snapshot = status;
+                mainHandler.post(() -> applyStatus(source, generation, snapshot));
             });
         }
     };
+
+    private void applyStatus(RemoteAttention.Source source, long generation, TurnStatus snapshot) {
+        statusPending = false;
+        if (!visible || activityDestroyed) return;
+        if (source != RemoteAttention.current()) {
+            mainHandler.post(statusPoll);
+            return;
+        }
+        if (snapshot != null && generation == source.monitoring.idleGeneration()) {
+            snapshot.updateLocalWidget(this);
+            if (snapshot.active) {
+                TurnOwnership.Lease lease = source.monitoring.request(SystemClock.elapsedRealtime(), snapshot.revision, generation);
+                if (lease != null) {
+                    try { startForegroundService(new Intent(this, TurnService.class)); }
+                    catch (RuntimeException unavailable) { source.monitoring.release(lease); }
+                }
+            } else {
+                source.monitoring.observeInactive();
+            }
+        }
+        mainHandler.postDelayed(statusPoll, snapshot == null ? 5000 : 2000);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -316,9 +333,40 @@ public final class MainActivity extends Activity {
                 && RemotePolicy.allows(server, url.toString(), request.isForMainFrame());
     }
 
+    private void setAttentionSource(String server, String token) {
+        RemoteAttention.Source previous = RemoteAttention.current();
+        RemoteAttention.Source source = RemoteAttention.select(server, token);
+        ownedRemote = server == null ? null : source;
+        if (previous != source) {
+            TurnService.cancelAlert(this);
+            stopService(new Intent(this, TurnService.class));
+            mainHandler.removeCallbacks(statusPoll);
+            if (visible && !activityDestroyed && !statusPending) mainHandler.post(statusPoll);
+        }
+    }
+
+    private void setRemoteAttention(String value, JsPromptResult result) {
+        try {
+            if (value == null || value.length() > 9000) { result.cancel(); return; }
+            JSONObject request = new JSONObject(value);
+            Object server = request.opt("origin"), token = request.opt("token");
+            if (approvedRemote != null && approvedRemote.equals(server) && token instanceof String) {
+                try {
+                    setAttentionSource(approvedRemote, (String) token);
+                    result.confirm("allow");
+                    return;
+                } catch (IllegalArgumentException invalid) {
+                    setAttentionSource(approvedRemote, "");
+                }
+            }
+        } catch (Exception invalid) { /* Do not log the credential or the prompt payload. */ }
+        result.cancel();
+    }
+
     private void approveRemote(String server, JsPromptResult result) {
         if ("".equals(server)) {
             approvedRemote = null;
+            setAttentionSource(null, null);
             result.confirm("allow");
         } else if (!RemotePolicy.valid(server) || server.equals(origin)) {
             result.cancel();
@@ -337,13 +385,14 @@ public final class MainActivity extends Activity {
                     .setOnCancelListener(dialog -> result.cancel())
                     .setPositiveButton(useRussian() ? "Подключиться" : "Connect", (dialog, which) -> {
                         approvedRemote = server;
+                        setAttentionSource(server, "");
                         result.confirm("allow");
                     }).show();
         }
     }
 
     private void configureWebView(WebView view) {
-        view.getSettings().setUserAgentString(view.getSettings().getUserAgentString() + " CoddyAndroid/1");
+        view.getSettings().setUserAgentString(view.getSettings().getUserAgentString() + " CoddyAndroid/1 CoddyAttention/1");
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -409,8 +458,12 @@ public final class MainActivity extends Activity {
         view.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onJsPrompt(WebView source, String url, String message, String value, JsPromptResult result) {
-                if (!"coddy:remote".equals(message)) return false;
-                if (activityDestroyed || url == null || !isAllowed(Uri.parse(url))) result.cancel();
+                boolean attention = "coddy:remote-attention".equals(message);
+                if (!attention && !"coddy:remote".equals(message)) return false;
+                String current = source.getUrl();
+                if (activityDestroyed || source != webView || url == null || !isAllowed(Uri.parse(url))
+                        || (current != null && !isAllowed(Uri.parse(current)))) result.cancel();
+                else if (attention) setRemoteAttention(value, result);
                 else approveRemote(value, result);
                 return true;
             }
@@ -589,6 +642,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         activityDestroyed = true;
+        mainHandler.removeCallbacks(statusPoll);
+        if (ownedRemote != null && ownedRemote == RemoteAttention.current()) setAttentionSource(null, null);
         worker.shutdown();
         WebView view = webView;
         webView = null;

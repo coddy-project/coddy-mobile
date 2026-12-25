@@ -69,6 +69,10 @@ On iOS, the chat WKWebView uses a nonpersistent cookie store. WebKit content rul
 
 The runtime's native `status` operation returns an active flag, revision and event, without session IDs, paths, prompts or answers. Native code polls the snapshot rather than reading the transcript. Events can be missed between polls.
 
+On agents with shared turn attention, the native bridge reads the same in-process snapshot as `GET /coddy/attention`. A pending HTTP permission takes priority over a question, then a running turn. The last turn to finish sets the terminal state. `stage.sh` keeps the callback overlay only for older agent revisions.
+
+When Android switches to an approved remote, the activity and foreground service poll that server's `/coddy/attention` with its bearer token instead of asking the embedded core. The snapshot covers the whole server. The monitor keeps its own copy of the token in memory, rejects redirects and ignores responses from a previous connection. The widget only stores local state. iOS uses the embedded agent.
+
 Android polls while visible and starts a foreground service on detecting an active turn. The service polls until completion, error or a ten-minute deadline; OS restrictions and process termination can prevent completion. iOS asks UIKit for finite background time while work is active; suspension or expiration can interrupt it. Notifications report generic state, not turn content. Neither platform guarantees completion or notifications, starts work unattended or resubmits interrupted turns.
 
 Android's widget shows a snapshot updated by the app or service and does not poll itself. The optional iOS widget receives only a state label and timestamp through an App Group and depends on WidgetKit scheduling. Both can show stale information and open the app rather than running their own engine.

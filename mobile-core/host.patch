@@ -5,7 +5,7 @@
  		return err
  	}
 +	if wrap, ok := ctx.Value(mobileHostKey{}).(mobileHost); ok {
-+		srv.Handler = wrap(listener.Addr().String(), handler)
++		srv.Handler = wrap(listener.Addr().String(), handler, s.mobileStatus())
 +	}
  	warmCtx, stopWarm := context.WithCancel(ctx)
  	warmDone := make(chan struct{})
@@ -99,58 +99,6 @@
  	sink := newACPSink()
  	detach := proc.attach(sessionID, sink)
  	defer func() {
---- a/internal/serve/runtime.go
-+++ b/internal/serve/runtime.go
-@@ -18,6 +18,8 @@
- 	"github.com/EvilFreelancer/coddy-agent/internal/permission"
- 	"github.com/EvilFreelancer/coddy-agent/internal/session"
- )
-+
-+var MobileTurn func(int, string)
- 
- // Runtime is the state every subsystem of one `coddy serve` process shares:
- // the resolved paths, the logger, and - for the surfaces that run agent turns -
-@@ -323,6 +325,16 @@
- 		// somewhere to go once the turn's stream is gone: the runtime offers
- 		// them to every surface that is up when the child asks.
- 		loop.SetDetachedPermissionBroker(r)
-+		if MobileTurn != nil {
-+			MobileTurn(1, "running")
-+			answer, err := loop.Run(ctx, prompt)
-+			event := "done"
-+			if err != nil || ctx.Err() != nil {
-+				event = "error"
-+			}
-+			MobileTurn(-1, event)
-+			return answer, err
-+		}
- 		return loop.Run(ctx, prompt)
- 	}
- 	mgr = session.NewManager(opts.Cfg, &defaultSender{live: live}, runner, log, paths.CWD, store)
---- a/external/httpserver/bridge.go
-+++ b/external/httpserver/bridge.go
-@@ -388,6 +388,10 @@
- 
- // RequestPermission auto-approves when permission_mode is bypass; otherwise emits SSE and waits for POST /coddy/sessions/{id}/permission.
- func (s *Sender) RequestPermission(ctx context.Context, params acp.PermissionRequestParams) (*acp.PermissionResult, error) {
-+	if MobilePrompt != nil {
-+		MobilePrompt(0, "permission")
-+		defer MobilePrompt(0, "running")
-+	}
- 	// A subagent's request carries the child's own effective mode, which
- 	// decides the bypass short-circuit instead of the global setting: a child
- 	// narrowed to ask is prompted, or denied when nobody can answer.
-@@ -476,6 +480,10 @@
- 
- // RequestQuestion emits a composer SSE question event and waits for POST /coddy/sessions/{id}/question.
- func (s *Sender) RequestQuestion(ctx context.Context, params acp.QuestionRequestParams) (*acp.QuestionResult, error) {
-+	if MobilePrompt != nil {
-+		MobilePrompt(0, "question")
-+		defer MobilePrompt(0, "running")
-+	}
- 	if !s.interactive || s.w == nil {
- 		return nil, fmt.Errorf("question tool requires streaming responses")
- 	}
 --- a/external/ui/src/ui/env/remoteEnv.ts
 +++ b/external/ui/src/ui/env/remoteEnv.ts
 @@ -284,3 +284,5 @@
@@ -171,7 +119,7 @@
 +    undefined,
 +    opts.rememberToken !== false,
    );
-@@ -522,1 +523,11 @@
+@@ -522,1 +523,15 @@
 +function androidHost(): boolean {
 +  return navigator.userAgent.includes("CoddyAndroid/1");
 +}
@@ -179,11 +127,15 @@
 +function approveAndroidRemote(env: CoddyEnv): boolean {
 +  if (!androidHost()) return true;
 +  const base = env.mode === "local" ? "" : env.baseUrl;
-+  return window.prompt("coddy:remote", base) === "allow";
++  if (window.prompt("coddy:remote", base) !== "allow") return false;
++  if (env.mode === "remote" && navigator.userAgent.includes("CoddyAttention/1")) {
++    window.prompt("coddy:remote-attention", JSON.stringify({ origin: env.baseUrl, token: env.token }));
++  }
++  return true;
 +}
 +
  /** installRemoteFetchShim rewrites same-origin API requests to the selected remote. Idempotent. */
-@@ -527,3 +538,14 @@
+@@ -527,3 +542,14 @@
    w.__coddyFetchShimmed = true;
 -  const original = window.fetch.bind(window);
 +  const send = window.fetch.bind(window);

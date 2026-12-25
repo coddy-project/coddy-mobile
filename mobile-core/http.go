@@ -6,11 +6,11 @@ import (
 )
 
 type mobileHostKey struct{}
-type mobileHost func(string, http.Handler) http.Handler
+type MobileStatus func() (active bool, event string, revision uint64)
+type mobileHost func(string, http.Handler, MobileStatus) http.Handler
 
 // WithMobileHost binds the native session cookie to the actual ephemeral port.
-func WithMobileHost(ctx context.Context, wrap func(string, http.Handler) http.Handler) context.Context {
+func WithMobileHost(ctx context.Context, wrap func(string, http.Handler, MobileStatus) http.Handler) context.Context {
+	prepareMobileStatus()
 	return context.WithValue(ctx, mobileHostKey{}, mobileHost(wrap))
 }
-
-var MobilePrompt func(int, string)
