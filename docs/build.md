@@ -4,7 +4,7 @@ These instructions build the shared Android and iOS profile from source. Run com
 
 ## Source and prerequisites
 
-Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `572fc01ce1f05236bb7a52176916ad608e876476`. Staging exports that revision, installs UI dependencies with `npm ci` and builds the upstream UI. Linux and macOS default to the stock profile used by both apps; `SMOKE=1` selects the prototype profile. Set `CODDY_MOBILE_TARGET=stock` or `prototype` to select explicitly. The stock stage uses `mobile-core/` and the upstream `cmd/coddy`; the prototype stage applies `mobile.patch` and stages `engine/` as `mobileprobe`. It does not modify the upstream checkout. Dependency downloads can require network access.
+Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `586762712c49423bdee76cfcd1edfdd2679ceaff`. Staging exports that revision, installs UI dependencies with `npm ci` and builds the upstream UI. Linux and macOS default to the stock profile used by both apps; `SMOKE=1` selects the prototype profile. Set `CODDY_MOBILE_TARGET=stock` or `prototype` to select explicitly. The stock stage uses `mobile-core/` and the upstream `cmd/coddy`; the prototype stage applies `mobile.patch` and stages `engine/` as `mobileprobe`. It does not modify the upstream checkout. Dependency downloads can require network access.
 
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent

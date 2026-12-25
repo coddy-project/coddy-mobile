@@ -39,11 +39,11 @@ For the smoke prototype only, settings accept literal API keys and these exact H
 
 The adapter rejects custom endpoints, command credentials, OAuth/ACP configurations and proxies. It disables usage collectors and rejects conflicting NeuralDeep or OpenCode process endpoint overrides. The staged transport overlay refuses provider redirects; coverage needs review on upstream updates. Settings responses redact stored API keys. The first-run picker shows the four supported providers, but a failed model listing can leave a preset selected, so inspect it before sending.
 
-## Consent and response reports
+## Consent and bug reports
 
 The mobile overlay mounts `MobilePrivacy` before the provider picker or chat on both platforms. It loads a bundled, text-only copy of [the policy](https://coddy.dev/privacy/mobile/) without accessing the website. `GET /coddy/mobile/consent` reads the decision. An explicit `PUT` records the disclosure version in `coddy/provider-consent` outside the project. Without a current decision, the runtime refuses `/coddy/` and `/v1/` API routes, and a transport check blocks new provider requests from previously constructed clients. Withdrawal removes the record. It does not undo requests already in flight. The Android emulator smoke build does not use a provider connection or grant permission to one.
 
-After an explicit tap on **Open GitHub**, the native host intercepts the exact local link `/coddy/mobile/open-report`. The Go server refuses that path and has no reporting API. A separate WebView opens the fixed `https://github.com/coddy-project/coddy-mobile/issues/new` URL without a referrer from the chat or any query parameters. Main-frame navigation in the reporting window is limited to GitHub over HTTPS. The chat WebView keeps its loopback restrictions. GitHub handles sign-in and public issue creation. Coddy does not read the form or know whether an issue was submitted.
+In Settings, **Report a bug** warns that GitHub issues are public. After an explicit tap on **Open GitHub**, the native host intercepts the exact local link `/coddy/mobile/open-report`. The Go server refuses that path and has no reporting API. A separate WebView opens the fixed `https://github.com/coddy-project/coddy-mobile/issues/new` URL without a referrer from the chat or any query parameters. Main-frame navigation in the reporting window is limited to GitHub over HTTPS. The chat WebView keeps its loopback restrictions. GitHub handles sign-in and public issue creation. Coddy does not read the form or know whether an issue was submitted.
 
 The bundled policy is `mobile-ui/mobile-policy.txt`. When the disclosure changes, coordinate an update to the separately maintained English website policy as well. For a new recipient or scope, update both localized summaries and increment the disclosure version in `engine/consent.go` (including the record) and `mobile-ui/MobilePrivacy.tsx`. Test both a fresh install and an upgrade from a previous decision.
 
@@ -69,7 +69,7 @@ On iOS, the chat WKWebView uses a nonpersistent cookie store. WebKit content rul
 
 The runtime's native `status` operation returns an active flag, revision and event, without session IDs, paths, prompts or answers. Native code polls the snapshot rather than reading the transcript. Events can be missed between polls.
 
-On agents with shared turn attention, the native bridge reads the same in-process snapshot as `GET /coddy/attention`. A pending HTTP permission takes priority over a question, then a running turn. The last turn to finish sets the terminal state. `stage.sh` keeps the callback overlay only for older agent revisions.
+The native bridge reads the same in-process snapshot as `GET /coddy/attention`. A pending HTTP permission takes priority over a question, then a running turn. The last turn to finish sets the terminal state.
 
 When Android switches to an approved remote, the activity and foreground service poll that server's `/coddy/attention` with its bearer token instead of asking the embedded core. The snapshot covers the whole server. The monitor keeps its own copy of the token in memory, rejects redirects and ignores responses from a previous connection. The widget only stores local state. iOS uses the embedded agent.
 
