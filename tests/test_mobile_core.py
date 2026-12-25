@@ -38,3 +38,15 @@ class MobileCoreTest(unittest.TestCase):
                         root / 'android/src/dev/coddy/mobile/RemotePolicy.java',
                         root / 'tests/RemotePolicyTest.java'], check=True)
         subprocess.run(['java', '-cp', classes, 'dev.coddy.mobile.RemotePolicyTest'], check=True)
+
+    def test_android_remote_attention(self):
+        root = Path(__file__).resolve().parents[1]
+        classes = self.enterContext(tempfile.TemporaryDirectory())
+        subprocess.run(['java', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-d', classes,
+                        root / 'android/src/dev/coddy/mobile/RemotePolicy.java',
+                        root / 'android/src/dev/coddy/mobile/RemoteAttention.java',
+                        root / 'android/src/dev/coddy/mobile/TurnOwnership.java',
+                        root / 'tests/RemoteAttentionTest.java',
+                        root / 'tests/TurnOwnershipTest.java'], check=True)
+        subprocess.run(['java', '-cp', classes, 'dev.coddy.mobile.RemoteAttentionTest'], check=True)
+        subprocess.run(['java', '-cp', classes, 'dev.coddy.mobile.TurnOwnershipTest'], check=True)

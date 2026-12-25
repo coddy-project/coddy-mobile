@@ -24,6 +24,7 @@ public final class StatusWidget extends AppWidgetProvider {
             case "permission": label = "Permission requested"; break;
             case "question": label = "Question needs attention"; break;
             case "running": label = "Turn running"; break;
+            case "idle":
             case "": label = active ? "Turn running" : "Idle"; break;
             default: throw new IllegalArgumentException("Unknown status event");
         }

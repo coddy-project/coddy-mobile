@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/external/httpserver"
-	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 )
 
 // The native bridge keeps the same protocol as the native widget and ZIP importer.
@@ -37,9 +36,7 @@ type mobileRuntime struct {
 	consent *providerConsent
 	cancel  context.CancelFunc
 	done    chan struct{}
-	mu      sync.Mutex
-	turns   int
-	status  mobileReply
+	status  httpserver.MobileStatus
 }
 
 var mobileProcess struct {
@@ -86,9 +83,8 @@ func mobileCall(root, request string) (mobileReply, error) {
 	if srv != nil {
 		switch req.Op {
 		case "status":
-			srv.mu.Lock()
-			defer srv.mu.Unlock()
-			return srv.status, nil
+			active, event, revision := srv.status()
+			return mobileReply{Active: active, Event: event, Revision: revision}, nil
 		case "import":
 			folder, err := importProject(root)
 			return mobileReply{Folder: folder}, err
@@ -135,10 +131,9 @@ func launchMobile(root string) (*mobileRuntime, error) {
 	srv := &mobileRuntime{root: root, consent: consent, done: make(chan struct{}), mobileReply: mobileReply{Token: hex.EncodeToString(secret[:])}}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv.cancel = cancel
-	serve.MobileTurn = srv.turn
-	httpserver.MobilePrompt = srv.turn
 	bound := make(chan string, 1)
-	ctx = httpserver.WithMobileHost(ctx, func(addr string, next http.Handler) http.Handler {
+	ctx = httpserver.WithMobileHost(ctx, func(addr string, next http.Handler, status httpserver.MobileStatus) http.Handler {
+		srv.status = status
 		select {
 		case bound <- addr:
 		default:
@@ -181,19 +176,6 @@ func launchMobile(root string) (*mobileRuntime, error) {
 	return srv, nil
 }
 func (s *mobileRuntime) stop() { s.cancel(); <-s.done }
-
-func (s *mobileRuntime) turn(delta int, event string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.turns += delta
-	s.status.Revision++
-	s.status.Active = s.turns > 0
-	if s.status.Active && delta < 0 {
-		s.status.Event = "running"
-	} else {
-		s.status.Event = event
-	}
-}
 
 func (s *mobileRuntime) guard(addr string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

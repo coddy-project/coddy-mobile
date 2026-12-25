@@ -35,6 +35,10 @@ Archives are limited to 20 MiB compressed, 100 MiB extracted, 32 MiB per file, 1
 
 ## Background work and notifications
 
+On Android, the app can post generic notifications for a question, permission request, completed turn, or failed turn. When the app sees an active turn on the selected agent, it can monitor that agent in the background for up to 10 minutes. Allow notifications in Android settings. The app must see the turn while open before background monitoring can start.
+
+Remote monitoring requires an agent that supports `/coddy/attention`. Older agents can still be used in the app, but Android won't notify you about their turns. Remote polling sends the bearer token only to the approved origin and reads an attention status without conversation text or session IDs. The native monitor holds its copy of the token in memory and stops following the old agent when you disconnect or switch servers.
+
 Do not rely on work completing or notifications arriving after the app leaves the foreground. Platform behavior depends on the build and operating system. Reopen the app to check the conversation.
 
 ## Home screen
