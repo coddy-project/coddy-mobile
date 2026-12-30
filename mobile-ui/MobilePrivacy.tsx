@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { localFetch } from "./ui/env/remoteEnv";
+import { connectLocal, getEnv, localFetch } from "./ui/env/remoteEnv";
 import { useT } from "./ui/i18n/I18nProvider";
 import policy from "./mobile-policy.txt?raw";
 import "./mobile-privacy.scss";
@@ -21,7 +21,16 @@ const copy = {
     revoke: "Withdraw consent",
     back: "Back",
     retry: "Retry",
-    stopped: "Provider requests are off",
+    retryWithdrawal: "Retry withdrawal",
+    savingWithdrawal: "Saving your withdrawal…",
+    pending:
+      "Coddy could not confirm your withdrawal. Provider requests may still be running. If the decision was not saved, your previous choice may return after restart. Retry withdrawal before closing the app.",
+    disconnect: "Disconnect remote",
+    remoteRemaining:
+      "Withdrawing local consent does not disconnect the remote. This device may still check its status. Disconnect to stop those checks. A task already running on the server may continue, and its token stays valid until revoked on the server.",
+    withdrawal:
+      "Coddy blocks new local turns and closes active provider HTTP streams. Tools or provider helpers may keep running. Your provider may continue processing data it received.",
+    stopped: "Local provider requests are off",
     paused:
       "The assistant needs permission to send requests. You can still read the privacy policy.",
     review: "Review data sharing",
@@ -44,7 +53,16 @@ const copy = {
     revoke: "Отозвать согласие",
     back: "Назад",
     retry: "Повторить",
-    stopped: "Запросы к провайдеру отключены",
+    retryWithdrawal: "Повторить отзыв согласия",
+    savingWithdrawal: "Сохраняем отзыв согласия…",
+    pending:
+      "Coddy не подтвердил отзыв согласия. Запросы к провайдеру могут продолжаться. Если сохранить отказ не удалось, после перезапуска может вернуться прежний выбор. Повторите отзыв согласия, прежде чем закрыть приложение.",
+    disconnect: "Отключиться от сервера",
+    remoteRemaining:
+      "Отзыв согласия на устройстве не отключает удалённый сервер. Приложение может продолжать проверять состояние сервера. Чтобы остановить проверки, отключитесь от него. Запущенная на сервере задача может продолжиться. Токен действует, пока его не отзовут на сервере.",
+    withdrawal:
+      "Coddy блокирует новые локальные задачи и закрывает активные HTTP-потоки к провайдерам. Инструменты и вспомогательные процессы могут продолжить работу, а провайдер может обработать уже полученные данные.",
+    stopped: "Локальные запросы к провайдеру отключены",
     paused:
       "Для работы с ИИ нужно разрешить передачу данных. Политика конфиденциальности доступна без согласия.",
     review: "Условия передачи данных",
@@ -53,49 +71,108 @@ const copy = {
   },
 };
 
+const consentVersion = 4;
+const pendingWithdrawalKey = "coddy:mobile-withdrawal-pending";
+
+// A WebView reload on this origin must not reopen an app after a lost PUT.
+// The native journal, not this flag, determines the state on cold startup.
+function rememberWithdrawal(pending?: boolean): boolean {
+  try {
+    if (pending === true) sessionStorage.setItem(pendingWithdrawalKey, "1");
+    if (pending === false) sessionStorage.removeItem(pendingWithdrawalKey);
+    return sessionStorage.getItem(pendingWithdrawalKey) === "1";
+  } catch {
+    return false;
+  }
+}
+type ConsentState = "ask" | "off" | "on" | "demo" | "withdrawal-pending";
+
+async function consentRequest(
+  accepted?: boolean,
+  signal?: AbortSignal,
+): Promise<ConsentState> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
+  const deadline = window.setTimeout(abort, 10_000);
+  try {
+    const response = await localFetch("/coddy/mobile/consent", {
+      redirect: "error",
+      signal: controller.signal,
+      ...(accepted === undefined
+        ? {}
+        : {
+            method: "PUT",
+            keepalive: !accepted,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ accepted, version: consentVersion }),
+          }),
+    });
+    if (!response.ok) throw new Error("Consent request failed");
+    const result = await response.json();
+    if (result.version === consentVersion) {
+      if (result.state === "accepted" && result.accepted === true) return "on";
+      if (result.state === "demo" && result.accepted === true) return "demo";
+      if (result.state === "refused" && result.accepted === false) return "off";
+      if (result.state === "undecided" && result.accepted === false)
+        return "ask";
+      if (result.state === "withdrawal-pending" && result.accepted === false)
+        return "withdrawal-pending";
+    }
+    throw new Error("Invalid consent receipt");
+  } finally {
+    window.clearTimeout(deadline);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
 export function MobilePrivacy({ children }: { children: ReactNode }) {
   const { locale } = useT();
   const text = copy[locale === "ru" ? "ru" : "en"];
-  const [state, setState] = useState<
-    "loading" | "ask" | "off" | "on" | "demo" | "error"
-  >("loading");
+  const [state, setState] = useState<ConsentState | "loading" | "error">(
+    "loading",
+  );
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const enabled = state === "on" || state === "demo";
+  const hasRemote = getEnv().mode === "remote";
+
   async function decision(accepted?: boolean, signal?: AbortSignal) {
+    if (accepted === false) {
+      rememberWithdrawal(true);
+      setState("withdrawal-pending");
+    }
+    const pending = accepted === false || rememberWithdrawal();
     setBusy(true);
     try {
-      const response = await localFetch("/coddy/mobile/consent", {
-        ...(signal ? { signal } : {}),
-        ...(accepted === undefined
-          ? {}
-          : {
-              method: "PUT",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ accepted, version: 4 }),
-            }),
-      });
-      if (!response.ok) throw new Error("Consent request failed");
-      const result = await response.json();
+      const saved = await consentRequest(accepted, signal);
       if (
-        result.version !== 4 ||
-        typeof result.accepted !== "boolean" ||
-        (accepted !== undefined && accepted !== result.accepted)
-      )
-        throw new Error("Invalid consent receipt");
-      if (!signal?.aborted)
-        setState(
-          result.accepted
-            ? result.demo
-              ? "demo"
-              : "on"
-            : accepted === false
-              ? "off"
-              : "ask",
-        );
+        (accepted === false && saved !== "off") ||
+        (accepted === true && saved !== "on")
+      ) {
+        throw new Error("Consent decision not confirmed");
+      }
+      if (!signal?.aborted) {
+        if (saved === "off") rememberWithdrawal(false);
+        setState(pending && saved !== "off" ? "withdrawal-pending" : saved);
+      }
     } catch {
-      if (!signal?.aborted) setState("error");
+      if (accepted === false) {
+        // A dropped PUT response does not imply the write failed. A stale acceptance
+        // can never override an explicit withdrawal in this UI.
+        try {
+          if ((await consentRequest()) === "off") {
+            rememberWithdrawal(false);
+            setState("off");
+          }
+        } catch {
+          /* Leave withdrawal pending and offer to retry the write. */
+        }
+      } else if (!signal?.aborted) {
+        setState(pending ? "withdrawal-pending" : "error");
+      }
     } finally {
       if (!signal?.aborted) setBusy(false);
     }
@@ -140,6 +217,10 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
               </>
             )}
             {state === "error" && <p role="alert">{text.error}</p>}
+            {state === "withdrawal-pending" && (
+              <p role="alert">{busy ? text.savingWithdrawal : text.pending}</p>
+            )}
+            {hasRemote && <p>{text.remoteRemaining}</p>}
             <button className="policy-link" onClick={() => setOpen(true)}>
               {text.policy}
             </button>
@@ -160,6 +241,14 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
               )}
               {state === "off" && (
                 <button onClick={() => setState("ask")}>{text.review}</button>
+              )}
+              {state === "withdrawal-pending" && (
+                <button disabled={busy} onClick={() => void decision(false)}>
+                  {text.retryWithdrawal}
+                </button>
+              )}
+              {hasRemote && (
+                <button onClick={connectLocal}>{text.disconnect}</button>
               )}
               {state === "error" && (
                 <button disabled={busy} onClick={() => void decision()}>
@@ -191,6 +280,8 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
               </button>
             )}
           </div>
+          {state === "on" && <p>{text.withdrawal}</p>}
+          {state === "on" && hasRemote && <p>{text.remoteRemaining}</p>}
           <article lang="en">
             <h1 id="policy-title">Privacy policy for Coddy Mobile</h1>
             <p>https://coddy.dev/privacy/mobile/</p>

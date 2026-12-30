@@ -39,4 +39,13 @@ func TestMobileStockAttention(t *testing.T) {
 	if err != nil || native != remote || native.Event != "idle" {
 		t.Fatalf("native %+v, HTTP %+v, err %v", native, remote, err)
 	}
+	mobileProcess.current.status = func() (bool, string, uint64) { return true, "permission", 100 }
+	if err := mobileProcess.current.consent.set(false); err != nil {
+		t.Fatal(err)
+	}
+	native, err = mobileCall(root, `{"op":"status"}`)
+	if err != nil || native != (mobileReply{Event: "idle"}) {
+		t.Fatalf("withdrawal exposed stale turn attention: %+v, %v", native, err)
+	}
+
 }

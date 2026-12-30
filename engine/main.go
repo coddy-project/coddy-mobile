@@ -38,6 +38,7 @@ type endpoint struct {
 }
 type runtimeServer struct {
 	endpoint
+	consent  *providerConsent
 	activity *progress
 	root     string
 	server   *http.Server
@@ -79,6 +80,9 @@ func start(root, request string) endpoint {
 		}
 		switch req.Op {
 		case "status":
+			if !process.active.consent.allowed() {
+				return endpoint{Event: "idle"}
+			}
 			return process.active.activity.snapshot()
 		case "import":
 			folder, err := importProject(root)
@@ -216,7 +220,7 @@ func startWithProvider(root string, key []byte, demo bool, factory func(llm.Prov
 	mux.Handle("POST /v1/responses", consent.guard(api.Handler()))
 	mux.Handle("GET /coddy/sessions/{id}/prompt-suggestion", consent.guard(api.Handler()))
 	mux.Handle("/", api.Handler())
-	srv := &runtimeServer{activity: activity, root: root, api: api, endpoint: endpoint{URL: "http://" + addr + "/", Token: hex.EncodeToString(secret)}}
+	srv := &runtimeServer{consent: consent, activity: activity, root: root, api: api, endpoint: endpoint{URL: "http://" + addr + "/", Token: hex.EncodeToString(secret)}}
 	srv.server = &http.Server{Handler: mobileHandler(addr, srv.Token, project, mux), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
 	go func() {
 		if err := srv.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
