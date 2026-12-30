@@ -83,6 +83,9 @@ func mobileCall(root, request string) (mobileReply, error) {
 	if srv != nil {
 		switch req.Op {
 		case "status":
+			if !srv.consent.allowed() {
+				return mobileReply{Event: "idle"}, nil
+			}
 			active, event, revision := srv.status()
 			return mobileReply{Active: active, Event: event, Revision: revision}, nil
 		case "import":

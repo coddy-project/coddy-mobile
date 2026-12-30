@@ -13,13 +13,17 @@ Prompts and project contents read into context can be sent to a provider. Use te
 <img src="assets/android-start.png" alt="Coddy Mobile start screen on Android" width="260">
 <img src="assets/ios-read.png" alt="Coddy Mobile reading the sample README on iOS" width="260">
 
+## Withdraw provider consent
+
+Open **Settings > Privacy policy > Withdraw consent**. Coddy blocks new covered requests from the local agent and closes its active provider HTTP streams. A tool or provider helper already running can continue, and the provider can still process data it received. If Coddy cannot confirm it saved the refusal, choose **Retry withdrawal** before closing the app. Retry writes the refusal again. If storage rejected every write, a restart may restore your previous choice. You can read the bundled policy while requests are off.
+
 ## Connect to a remote agent on Android
 
 In the existing **Environment** control, choose **Connect to**, enter a direct agent address and its bearer token, then confirm the server in the Android dialog. Use a bare HTTPS origin with a certificate trusted by Android, for example `https://agent.example:12345`, without a path, query, credentials or trailing slash. Only connect to a server and operator you trust. The remote server receives your token, messages, attachments and other data sent or accessed there; it uses its own workspace and provider. Native approval is scoped to the current activity, so a recreated activity asks again.
 
 For SSH forwarding, establish the tunnel on the phone with an SSH client, for example `ssh -L 127.0.0.1:22345:127.0.0.1:12345 user@laptop`, and connect to `http://127.0.0.1:22345`. The destination `127.0.0.1:12345` is the laptop's loopback address. Keep the tunnel running while connected. Cleartext HTTP to a LAN or public address is not supported; do not expose an unauthenticated HTTP server.
 
-On the remote agent, configure `httpserver.auth_token` and enable `httpserver.cors.enable` and `httpserver.cors.allow_loopback`. The loopback origin refers to the phone's local WebView, not the laptop. Select **Local (this origin)** in Environment to return to the local agent. Disconnecting does not revoke the bearer token or delete remote data. Tokens may remain in WebView local storage without additional app encryption, including after disconnect; clear app storage or uninstall to remove local copies and revoke the token on the server.
+On the remote agent, configure `httpserver.auth_token` and enable `httpserver.cors.enable` and `httpserver.cors.allow_loopback`. The loopback origin refers to the phone's local WebView, not the laptop. Select **Local (this origin)** in Environment to return to the local agent, or **Disconnect remote** on the privacy screen after withdrawal. Withdrawing local consent leaves the remote connected, so the app may still check its status. To ask the server to cancel a turn, use **Stop** in the remote chat before withdrawing or disconnecting. Disconnecting stops status checks and clears the native approval. It does not cancel a task running on the server, revoke its bearer token or delete remote data. Tokens may remain in WebView local storage without additional app encryption, including after disconnect; clear app storage or uninstall to remove local copies and revoke the token on the server.
 
 ## Import a project ZIP
 

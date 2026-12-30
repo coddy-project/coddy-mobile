@@ -34,6 +34,11 @@ if [[ $profile == stock ]]; then
     cp mobile-core/attention_test.go "$stage/cmd/coddy/mobile_attention_test.go"
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
     cp mobile-core/{stock,stock_test}.go "$stage/cmd/coddy/"
+    # Older pinned releases still rely on host.patch. Keep the transport
+    # wrapper on new ones as well to cancel already admitted HTTP streams.
+    if [[ -d $stage/sdk/providerconsent ]]; then
+        cp mobile-core/{provider_policy,provider_policy_test}.go "$stage/cmd/coddy/"
+    fi
     bash tests/mobile-stock.sh "$stage" "$revision" >&2
 else
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile.patch

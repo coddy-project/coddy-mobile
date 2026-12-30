@@ -2,14 +2,18 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/EvilFreelancer/coddy-agent/external/swarm"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/external/swarm"
 )
 
 func TestMobileStockServe(t *testing.T) {
@@ -116,5 +120,168 @@ func TestMobileStockRestart(t *testing.T) {
 		if data, err := os.ReadFile(legacy); err != nil || string(data) != "unreadable" {
 			t.Fatal("unexpected modification of a test file")
 		}
+	}
+}
+
+func TestMobileStockWithdrawalCancelsProviderAndSurvivesRestart(t *testing.T) {
+	root := t.TempDir()
+	for _, key := range []string{"HOME", "TMPDIR", "CODDY_HOME"} {
+		t.Setenv(key, root)
+	}
+	started, cancelled, release := make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{})
+	var catalogs atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fake-fixture" {
+			t.Error("fake provider did not receive the fixture credential")
+		}
+		switch r.URL.Path {
+		case "/v1/models":
+			catalogs.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"local","object":"model"}]}`)
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"fake\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Some output\"}}]}\n\n")
+			w.(http.Flusher).Flush()
+			started <- struct{}{}
+			select {
+			case <-r.Context().Done():
+				cancelled <- struct{}{}
+			case <-release:
+			}
+		default:
+			t.Errorf("unexpected provider route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer provider.Close()
+	defer close(release)
+	home := filepath.Join(root, "coddy")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	config := fmt.Sprintf(`providers:
+  - name: fake
+    type: openai
+    api_base: %q
+    api_key: fake-fixture
+models:
+  - model: fake/local
+    stream: true
+    max_tokens: 128
+agent:
+  model: fake/local
+  prompt_suggestions: false
+  llm_retry_max: 0
+`, provider.URL+"/v1")
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	launch := func() *mobileRuntime {
+		t.Helper()
+		srv, err := launchMobile(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return srv
+	}
+	srv := launch()
+	defer func() { srv.stop() }()
+	const wait = 20 * time.Second
+	client := &http.Client{Timeout: 2 * wait}
+	newRequest := func(method, path, body string) *http.Request {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(&http.Cookie{Name: "coddy_mobile", Value: srv.Token})
+		req.Header.Set("Content-Type", "application/json")
+		return req
+	}
+	call := func(method, path, body string, status int, contains string) {
+		t.Helper()
+		res, err := client.Do(newRequest(method, path, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != status || !strings.Contains(string(data), contains) {
+			t.Fatalf("%s %s: got %d %q %v, want %d containing %q", method, path, res.StatusCode, data, err, status, contains)
+		}
+	}
+	const consent = "coddy/mobile/consent"
+	const refuse = `{"accepted":false,"version":4}`
+	const catalog = "coddy/providers/fake/models"
+	call("GET", catalog, "", 403, "")
+	if got := catalogs.Load(); got != 0 {
+		t.Fatalf("provider received %d model requests before consent", got)
+	}
+	call("PUT", consent, `{"accepted":true,"version":4}`, 200, `"state":"accepted"`)
+	call("GET", catalog, "", 200, `"local"`)
+	turn := make(chan error, 1)
+	req := newRequest("POST", "v1/responses", `{"model":"agent","input":"test","stream":true}`)
+	go func() {
+		res, err := client.Do(req)
+		if err == nil {
+			defer res.Body.Close()
+			if res.StatusCode != 200 {
+				body, _ := io.ReadAll(res.Body)
+				err = fmt.Errorf("turn returned %d: %s", res.StatusCode, body)
+			} else {
+				_, err = io.Copy(io.Discard, res.Body)
+			}
+		}
+		turn <- err
+	}()
+	select {
+	case <-started:
+	case err := <-turn:
+		t.Fatalf("turn finished without reaching the provider: %v", err)
+	case <-time.After(wait):
+		t.Fatal("turn never reached the fake provider")
+	}
+	marker := filepath.Join(home, "provider-consent-decision")
+	// A stale legacy receipt should not win after a failed canonical update.
+	if err := os.WriteFile(filepath.Join(home, "provider-consent"), []byte(consentRecord), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(marker, 0700); err != nil {
+		t.Fatal(err)
+	}
+	beforeWithdrawal := catalogs.Load()
+	call("PUT", consent, refuse, 500, `"state":"withdrawal-pending"`)
+	select {
+	case <-cancelled:
+	case <-time.After(wait):
+		t.Fatal("withdrawal did not cancel the admitted provider stream")
+	}
+	select {
+	case err := <-turn:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(wait):
+		t.Fatal("stock turn did not close the client stream")
+	}
+	call("GET", catalog, "", 403, "")
+	srv.stop()
+	srv = launch()
+	call("GET", consent, "", 200, `"state":"withdrawal-pending"`)
+	call("GET", catalog, "", 403, "")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	call("PUT", consent, refuse, 200, `"state":"refused"`)
+	srv.stop()
+	srv = launch()
+	call("GET", consent, "", 200, `"state":"refused"`)
+	call("GET", catalog, "", 403, "")
+	if got := catalogs.Load(); got != beforeWithdrawal {
+		t.Fatalf("provider received %d model requests after withdrawal", got-beforeWithdrawal)
 	}
 }
