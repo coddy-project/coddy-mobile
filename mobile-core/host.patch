@@ -101,25 +101,28 @@
  	defer func() {
 --- a/external/ui/src/ui/env/remoteEnv.ts
 +++ b/external/ui/src/ui/env/remoteEnv.ts
-@@ -284,3 +284,5 @@
+@@ -366,3 +366,5 @@
   */
 -function switchTo(next: CoddyEnv, hash?: string): void {
 +function switchTo(next: CoddyEnv, hash?: string, rememberToken = false): void {
 +  if (!approveAndroidRemote(next)) return;
 +  if (rememberToken && next.mode === "remote") setRemoteToken(next.baseUrl, next.token);
    const before = getEnv();
-@@ -325,5 +327,2 @@
+@@ -411,6 +413,3 @@
    if (!base) return;
 -  if (opts.rememberToken !== false) {
 -    setRemoteToken(base, token);
 -  }
-   switchTo(
-@@ -332,2 +331,4 @@
-       : { mode: "remote", baseUrl: base, token },
-+    undefined,
-+    opts.rememberToken !== false,
-   );
-@@ -522,1 +523,15 @@
+-  switchTo({
++  const next: CoddyEnv = {
+     mode: "remote",
+@@ -422,3 +421,4 @@
+       : {}),
+-  });
++  };
++  switchTo(next, undefined, opts.rememberToken !== false);
+ }
+@@ -637,1 +637,15 @@
 +function androidHost(): boolean {
 +  return navigator.userAgent.includes("CoddyAndroid/1");
 +}
@@ -135,7 +138,7 @@
 +}
 +
  /** installRemoteFetchShim rewrites same-origin API requests to the selected remote. Idempotent. */
-@@ -527,3 +542,14 @@
+@@ -642,3 +656,14 @@
    w.__coddyFetchShimmed = true;
 -  const original = window.fetch.bind(window);
 +  const send = window.fetch.bind(window);
