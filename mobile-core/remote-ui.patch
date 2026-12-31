@@ -1,0 +1,505 @@
+--- a/external/ui/src/ui/env/remoteEnv.ts
++++ b/external/ui/src/ui/env/remoteEnv.ts
+@@ -51,6 +51,29 @@
+ export function validTokenRoute(route: string): boolean {
+   return /^\/coddy\/remotes\/[0-9a-f]{64}$/.test(route);
+ }
++export function vaultHost(): boolean {
++  return typeof navigator !== "undefined" && /(?:^|\s)CoddyVault\/1(?:\s|$)/.test(navigator.userAgent);
++}
++
++type VaultOperation =
++  | { op: "connect"; origin: string; name: string; token: string; route: string }
++  | { op: "forget"; origin: string }
++  | { op: "disconnect" | "list" };
++
++export function vaultPrompt(operation: VaultOperation): string | null {
++  return window.prompt("coddy:vault", JSON.stringify(operation));
++}
++
++const VAULT_ENV_KEY = "coddy_vault_env";
++
++function approveVaultRemote(env: Extract<CoddyEnv, {mode: "remote"}>, token: string): CoddyEnv | null {
++  const origin = normalizeBase(swarmRootRelay(env));
++  const route = vaultPrompt({ op: "connect", origin, name: env.name || "", token, route: env.tokenRoute || "" });
++  return route && validTokenRoute(route)
++    ? { ...env, protectedRoot: origin, tokenRoute: route, token: "" }
++    : null;
++}
++
+ function protectedRequest(
+   url: string,
+   init?: RequestInit,
+@@ -60,7 +83,12 @@
+     url === root || url.startsWith(root + "/") || url.startsWith(root + "?");
+   let root = selectedRoot || "";
+   let route = protectedRoutes.get(root) || "";
+-  if (!selectedRoot) {
++  if (vaultHost()) {
++    const env = getEnv();
++    root = env.mode === "remote" ? swarmRootRelay(env) : "";
++    route = env.mode === "remote" ? env.tokenRoute || "" : "";
++    if (!root || !matches(root)) throw new TypeError("Protected remote route unavailable");
++  } else if (!selectedRoot) {
+     for (const [key, value] of protectedRoutes) {
+       if (key.length > root.length && matches(key)) {
+         root = key;
+@@ -90,7 +118,10 @@
+   const headers = new Headers(init?.headers);
+   headers.delete("Authorization");
+   headers.set("X-Coddy-Remote", "1");
+-  return { url: target, init: { ...init, headers } };
++  return {
++    url: target,
++    init: { ...init, ...(vaultHost() ? { credentials: "same-origin", redirect: "error" } as const : {}), headers },
++  };
+ }
+ 
+ /** localFetch always hits the page's own origin, bypassing the remote shim. */
+@@ -146,8 +177,18 @@
+ export function getEnv(): CoddyEnv {
+   if (cached) return cached;
+   let resolved: CoddyEnv = { mode: "local" };
++  const vault = vaultHost();
++  let restoring = false;
+   try {
+-    const raw = localStorage.getItem(STORAGE_KEY);
++    if (vault) {
++      for (const storage of [localStorage, sessionStorage]) {
++        storage.removeItem(STORAGE_KEY);
++        storage.removeItem(TOKENS_KEY);
++      }
++      localStorage.removeItem(VAULT_ENV_KEY);
++    }
++    const raw = vault ? sessionStorage.getItem(VAULT_ENV_KEY) : localStorage.getItem(STORAGE_KEY);
++    restoring = vault && raw !== null;
+     if (raw) {
+       const parsed = JSON.parse(raw) as {
+         mode?: string;
+@@ -168,7 +209,7 @@
+         const remote: Extract<CoddyEnv, { mode: "remote" }> = {
+           mode: "remote",
+           baseUrl: normalizeBase(parsed.baseUrl),
+-          token: typeof parsed.token === "string" ? parsed.token : "",
++          token: !vault && typeof parsed.token === "string" ? parsed.token : "",
+         };
+         if (typeof parsed.protectedRoot === "string" && parsed.protectedRoot) {
+           remote.protectedRoot = normalizeBase(parsed.protectedRoot);
+@@ -186,13 +227,17 @@
+         if (typeof parsed.swarmNode === "string" && parsed.swarmNode) {
+           remote.swarmNode = parsed.swarmNode;
+         }
+-        resolved = remote;
++        if (!vault) resolved = remote;
++        else if (remote.tokenRoute) resolved = approveVaultRemote(remote, "") || resolved;
+       }
+     }
+   } catch {
+     /* fall through to local */
+   }
+-  cached = resolved;
++  if (vault) {
++    storeEnv(resolved);
++    if (restoring && resolved.mode === "local") vaultPrompt({ op: "disconnect" });
++  } else cached = resolved;
+   return resolved;
+ }
+ 
+@@ -203,7 +248,14 @@
+       ? { ...env, baseUrl: normalizeBase(env.baseUrl) }
+       : env;
+   try {
+-    if (env.mode === "local") localStorage.removeItem(STORAGE_KEY);
++    if (vaultHost()) {
++      if (cached.mode === "remote" && cached.tokenRoute && validTokenRoute(cached.tokenRoute)) {
++        const { token: _token, ...metadata } = cached;
++        sessionStorage.setItem(VAULT_ENV_KEY, JSON.stringify(metadata));
++      } else {
++        sessionStorage.removeItem(VAULT_ENV_KEY);
++      }
++    } else if (env.mode === "local") localStorage.removeItem(STORAGE_KEY);
+     else localStorage.setItem(STORAGE_KEY, JSON.stringify(cached));
+   } catch {
+     /* ignore persistence errors */
+@@ -246,6 +298,7 @@
+ const TOKENS_KEY = "coddy_env_tokens";
+ 
+ export function getRemoteToken(url: string): string {
++  if (vaultHost()) return "";
+   try {
+     const m = JSON.parse(localStorage.getItem(TOKENS_KEY) || "{}") as Record<
+       string,
+@@ -259,6 +312,7 @@
+ }
+ 
+ export function setRemoteToken(url: string, token: string): void {
++  if (vaultHost()) return;
+   try {
+     const m = JSON.parse(localStorage.getItem(TOKENS_KEY) || "{}") as Record<
+       string,
+@@ -294,9 +348,13 @@
+ /** Routes remembered at most; the oldest environment is forgotten first. */
+ const ROUTES_MAX = 32;
+ 
++function routeStorage(): Storage {
++  return vaultHost() ? sessionStorage : localStorage;
++}
++
+ function readRoutes(): Record<string, string> {
+   try {
+-    const m = JSON.parse(localStorage.getItem(ROUTES_KEY) || "{}") as unknown;
++    const m = JSON.parse(routeStorage().getItem(ROUTES_KEY) || "{}") as unknown;
+     return m && typeof m === "object" ? (m as Record<string, string>) : {};
+   } catch {
+     return {};
+@@ -315,7 +373,7 @@
+     for (const old of keys.slice(0, Math.max(0, keys.length - ROUTES_MAX))) {
+       delete routes[old];
+     }
+-    localStorage.setItem(ROUTES_KEY, JSON.stringify(routes));
++    routeStorage().setItem(ROUTES_KEY, JSON.stringify(routes));
+   } catch {
+     /* ignore persistence errors: the switch still lands on the home screen */
+   }
+@@ -364,10 +422,16 @@
+  * by the environment) and nothing blanks. To or from Local the page reloads,
+  * since the sign-in of the page's own origin comes and goes with it.
+  */
+-function switchTo(next: CoddyEnv, hash?: string, rememberToken = false): void {
+-  if (!approveAndroidRemote(next)) return;
+-  if (rememberToken && next.mode === "remote") setRemoteToken(next.baseUrl, next.token);
++function switchTo(next: CoddyEnv, hash?: string, rememberToken = false, vaultToken = ""): void {
+   const before = getEnv();
++  if (vaultHost()) {
++    if (next.mode === "remote") {
++      const approved = approveVaultRemote(next, vaultToken);
++      if (!approved) return;
++      next = approved;
++    } else if (vaultPrompt({ op: "disconnect" }) !== "ok") return;
++  } else if (!approveAndroidRemote(next)) return;
++  if (rememberToken && next.mode === "remote") setRemoteToken(next.baseUrl, next.token);
+   rememberRoute();
+   // Nobody is told before it is decided how: an app started over on the new
+   // environment while a reload is on its way writes the address, and a written
+@@ -389,6 +453,25 @@
+   window.location.reload();
+ }
+ 
++export function clearForgottenRemote(url: string, deleted: boolean): boolean {
++  const origin = normalizeBase(url);
++  const env = getEnv();
++  const active = env.mode === "remote" && swarmRootRelay(env) === origin;
++  if (deleted) {
++    try {
++      const routes = readRoutes();
++      for (const key of Object.keys(routes)) {
++        if (key === "remote:" + origin || key.startsWith("remote:" + origin + "/swarm/nodes/")) delete routes[key];
++      }
++      routeStorage().setItem(ROUTES_KEY, JSON.stringify(routes));
++    } catch {
++      /* ignore persistence errors */
++    }
++  }
++  if (active) setEnv({ mode: "local" });
++  return active;
++}
++
+ /** connectLocal switches to the local origin and reloads so all state re-fetches locally. */
+ export function connectLocal(): void {
+   switchTo({ mode: "local" });
+@@ -420,7 +503,7 @@
+       ? { protectedRoot: opts.protectedRoot, tokenRoute: opts.tokenRoute || "" }
+       : {}),
+   };
+-  switchTo(next, undefined, opts.rememberToken !== false);
++  switchTo(next, undefined, opts.rememberToken !== false, token);
+ }
+ 
+ function protectedEnvFields(relay: string): {
+@@ -656,13 +739,28 @@
+   w.__coddyFetchShimmed = true;
+   const send = window.fetch.bind(window);
+   const android = androidHost();
+-  if (android && !approveAndroidRemote(getEnv())) storeEnv({ mode: "local" });
++  const vault = vaultHost();
++  if (vault) getEnv();
++  else if (android && !approveAndroidRemote(getEnv())) storeEnv({ mode: "local" });
+   const original: typeof fetch = (input, init) => {
+-    if (android) {
++    if (android || vault) {
+       const url = input instanceof Request ? input.url : String(input);
+-      if (new URL(url, location.href).origin !== location.origin) {
++      const target = new URL(url, location.href);
++      if (target.origin !== location.origin) {
++        if (vault) return Promise.reject(new TypeError("Direct remote request blocked"));
+         return send(input, { ...init, credentials: "omit", redirect: "error" });
+       }
++      if (vault && target.pathname.startsWith("/coddy/remotes/")) {
++        const env = getEnv();
++        const route = env.mode === "remote" ? env.tokenRoute : "";
++        if (!route || (target.pathname !== route && !target.pathname.startsWith(route + "/"))) {
++          return Promise.reject(new TypeError("Protected remote route unavailable"));
++        }
++        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
++        headers.delete("Authorization");
++        headers.set("X-Coddy-Remote", "1");
++        return send(input, { ...init, headers, credentials: "same-origin", redirect: "error" });
++      }
+     }
+     return send(input, init);
+   };
+@@ -714,6 +812,7 @@
+ ): { url: string; init: RequestInit } | null {
+   const env = getEnv();
+   if (env.mode !== "remote" || !isApiPath(path)) return null;
++  if (vaultHost() && (path.split("?", 1)[0] === "/coddy/mobile/consent" || path.startsWith("/coddy/remotes/"))) return null;
+   const headers = new Headers(init?.headers ?? undefined);
+   const request = protectedRequest(
+     env.baseUrl + path,
+--- a/external/ui/src/ui/env/configuredRemotes.ts
++++ b/external/ui/src/ui/env/configuredRemotes.ts
+@@ -12,7 +12,10 @@
+ 
+ import { useEffect, useSyncExternalStore } from "react";
+ import {
++  clearForgottenRemote,
+   connectRemote,
++  vaultHost,
++  vaultPrompt,
+   getEnv,
+   getRemoteToken,
+   localFetch,
+@@ -37,6 +40,8 @@
+ 
+ let current: ConfiguredRemote[] = [];
+ let started = false;
++let vaultConfigured: ConfiguredRemote[] = [];
++let vaultRemembered: ConfiguredRemote[] = [];
+ /** Reads are numbered: an answer older than the one applied is dropped. */
+ let issued = 0;
+ let applied = 0;
+@@ -65,6 +70,7 @@
+     }
+     const remote: ConfiguredRemote = { name: String(o.name ?? "").trim(), url };
+     if (
++      vaultHost() ||
+       doc?.host_credentials === true ||
+       typeof o.token_configured === "boolean"
+     ) {
+@@ -146,6 +152,21 @@
+     return;
+   }
+   applied = n;
++  if (vaultHost()) {
++    if (next) vaultConfigured = next;
++    try {
++      const answer = vaultPrompt({ op: "list" });
++      if (answer !== null) {
++        const remembered = parse({ httpserver: { remotes: JSON.parse(answer) } });
++        if (remembered) vaultRemembered = remembered;
++      }
++    } catch {
++      // A malformed list does not replace the previous snapshot.
++    }
++    const configured = new Set(vaultConfigured.map((r) => normalize(r.url)));
++    publish([...vaultConfigured, ...vaultRemembered.filter((r) => !configured.has(normalize(r.url)))]);
++    return;
++  }
+   if (next) {
+     setProtectedRemoteRoutes(
+       next
+@@ -209,7 +230,7 @@
+  * entry carries, else the one this browser kept for its address.
+  */
+ export function tokenForRemote(remote: ConfiguredRemote): string {
+-  return remote.hostCredentials
++  return vaultHost() || remote.hostCredentials
+     ? ""
+     : remote.token || getRemoteToken(remote.url);
+ }
+@@ -222,7 +243,7 @@
+ export function connectConfiguredRemote(remote: ConfiguredRemote): void {
+   connectRemote(remote.url, tokenForRemote(remote), remote.name, {
+     rememberToken: !remote.token && !remote.hostCredentials,
+-    ...(remote.hostCredentials
++    ...(vaultHost() || remote.hostCredentials
+       ? {
+           protectedRoot: normalize(remote.url),
+           tokenRoute: remote.tokenRoute || "",
+@@ -231,6 +252,23 @@
+   });
+ }
+ 
++export async function forgetConfiguredRemote(url: string): Promise<boolean> {
++  if (!vaultHost()) return false;
++  const origin = normalize(url);
++  const reply = vaultPrompt({ op: "forget", origin });
++  if (reply !== "ok" && reply !== "incomplete") return false;
++  const deleted = reply === "ok";
++  if (deleted) {
++    vaultRemembered = vaultRemembered.filter((r) => normalize(r.url) !== origin);
++    publish(current.filter((r) => normalize(r.url) !== origin));
++  }
++  const active = clearForgottenRemote(origin, deleted);
++  if (active) window.location.hash = "#/";
++  await refreshConfiguredRemotes();
++  if (active) window.location.reload();
++  return deleted;
++}
++
+ /**
+  * syncActiveToken hands the active environment a token its configured entry
+  * changed since the environment was chosen, so a token rotated in the file is
+--- a/external/ui/src/ui/nav/EnvironmentSwitcher.tsx
++++ b/external/ui/src/ui/nav/EnvironmentSwitcher.tsx
+@@ -1,5 +1,5 @@
+ import { PanelHelp } from "../PanelHelp";
+-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
++import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+ import { createPortal } from "react-dom";
+ import { useT } from "../i18n/I18nProvider";
+ import {
+@@ -8,9 +8,12 @@
+   connectSwarmNode,
+   snapshotEnv,
+   subscribeEnv,
++  swarmRootRelay,
++  vaultHost,
+ } from "../env/remoteEnv";
+ import {
+   connectConfiguredRemote,
++  forgetConfiguredRemote,
+   refreshConfiguredRemotes,
+   tokenForRemote,
+   useConfiguredRemotes,
+@@ -137,7 +140,16 @@
+     snapshotShellStack,
+     serverSnapshotShellStack,
+   );
+-  const remotes = useConfiguredRemotes();
++  const configuredRemotes = useConfiguredRemotes();
++  const vault = vaultHost();
++  const activeOrigin = env.mode === "remote" ? swarmRootRelay(env) : "";
++  const remotes = useMemo(() => {
++    if (!vault || !activeOrigin || configuredRemotes.some((r) => normUrl(r.url) === activeOrigin)) return configuredRemotes;
++    return [
++      ...configuredRemotes,
++      { url: activeOrigin, name: env.mode === "remote" ? env.name || "" : "", tokenRoute: env.mode === "remote" ? env.tokenRoute || "" : "" },
++    ];
++  }, [activeOrigin, configuredRemotes, env, vault]);
+   const [open, setOpen] = useState(false);
+   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+   // The item sits at the foot of the desktop rail, so the menu opens beside
+@@ -161,6 +173,10 @@
+   const [addUrl, setAddUrl] = useState("");
+   const [addToken, setAddToken] = useState("");
+   const btnRef = useRef<HTMLButtonElement>(null);
++  const submitRemote = () => {
++    connectRemote(addUrl.trim(), addToken.trim(), addName.trim() || addUrl.trim());
++    if (vault) setAddToken("");
++  };
+ 
+   // Every listed remote is asked again whenever the menu opens and whenever
+   // the list it shows changes. The answer of an older opening is dropped.
+@@ -176,6 +192,7 @@
+     setRows(next);
+     for (const r of remotes) {
+       const key = normUrl(r.url);
++      if (vault && key !== activeOrigin) continue;
+       const token = tokenForRemote(r);
+       void (async () => {
+         const probe = await probeRemote(key, token);
+@@ -200,7 +217,7 @@
+     return () => {
+       alive = false;
+     };
+-  }, [open, remotes]);
++  }, [activeOrigin, open, remotes, vault]);
+ 
+   const openMenu = () => {
+     if (btnRef.current) setAnchor(btnRef.current.getBoundingClientRect());
+@@ -274,7 +291,7 @@
+       : done.probe.reach === "up"
+         ? "up"
+         : "down";
+-    const active = env.mode === "remote" && env.baseUrl === key;
++    const active = env.mode === "remote" && (vault ? activeOrigin : env.baseUrl) === key;
+     const hint =
+       done && done.probe.reach !== "up" ? hintFor(r, done.probe) : "";
+     const token = tokenForRemote(r);
+@@ -306,10 +323,26 @@
+           <span className="mode-env-name">{shown}</span>
+           {sub ? <span className="mode-env-sub">{sub}</span> : null}
+         </button>
++        {vault ? (
++          <button type="button" className="mode-env-hint-action" onClick={() => {
++            void forgetConfiguredRemote(r.url).then((forgotten) => {
++              if (forgotten) {
++                setAddToken("");
++                setRows((current) => {
++                  const next = { ...current };
++                  delete next[key];
++                  return next;
++                });
++              }
++            });
++          }}>
++            {t("env.forgetServer")}
++          </button>
++        ) : null}
+         {hint ? (
+           <div className="mode-env-hint" data-reach={done?.probe.reach}>
+             <span>{hint}</span>
+-            {done?.probe.reach === "unauthorized" && !r.token ? (
++            {!vault && done?.probe.reach === "unauthorized" && !r.token ? (
+               <button
+                 type="button"
+                 className="mode-env-hint-action"
+@@ -497,11 +530,7 @@
+                       onKeyDown={(e) => {
+                         if (e.key === "Enter" && addUrl.trim()) {
+                           e.preventDefault();
+-                          connectRemote(
+-                            addUrl.trim(),
+-                            addToken.trim(),
+-                            addName.trim() || addUrl.trim(),
+-                          );
++                          submitRemote();
+                         }
+                       }}
+                     />
+@@ -510,13 +539,7 @@
+                         type="button"
+                         className="mode-item"
+                         disabled={!addUrl.trim()}
+-                        onClick={() =>
+-                          connectRemote(
+-                            addUrl.trim(),
+-                            addToken.trim(),
+-                            addName.trim() || addUrl.trim(),
+-                          )
+-                        }
++                        onClick={submitRemote}
+                       >
+                         {t("env.connect")}
+                       </button>
+--- a/external/ui/src/ui/i18n/messages/en.ts
++++ b/external/ui/src/ui/i18n/messages/en.ts
+@@ -2760,6 +2760,7 @@
+   "env.addRemote": "Connect to…",
+   "env.namePlaceholder": "name",
+   "env.tokenPlaceholder": "bearer token (empty if none)",
++  "env.forgetServer": "Forget server",
+   "env.connect": "Connect",
+   "env.cancel": "Cancel",
+   "env.enterToken": "Enter token",
+--- a/external/ui/src/ui/i18n/messages/ru.ts
++++ b/external/ui/src/ui/i18n/messages/ru.ts
+@@ -2858,6 +2858,7 @@
+   "env.addRemote": "Подключиться к…",
+   "env.namePlaceholder": "название",
+   "env.tokenPlaceholder": "bearer-токен (пусто, если не нужен)",
++  "env.forgetServer": "Забыть сервер",
+   "env.connect": "Подключиться",
+   "env.cancel": "Отмена",
+   "env.enterToken": "Ввести токен",

@@ -24,7 +24,8 @@ fi
 case ${1:-test} in
   test)
     if [[ $pkg == ./cmd/coddy ]]; then
-      go test -tags="$tags" -race ./cmd/coddy -run 'TestMobileStock|TestProviderConsent'
+      go test -tags="$tags,mobilevaulttest" -race ./cmd/coddy ./internal/mobilevault ./internal/llm ./external/httpserver \
+        -run 'TestMobile|TestProviderConsent|TestManagedRemoteForward'
     else
       go test -tags="$tags" -race "$pkg"
     fi ;;

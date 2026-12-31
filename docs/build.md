@@ -13,7 +13,7 @@ export CODDY_AGENT=/absolute/path/to/coddy-agent
 ./build-core.sh test
 ```
 
-The test target runs the stock mobile bridge tests on `./cmd/coddy` for a stock stage, or the prototype mobile Go tests on `./mobileprobe` for a prototype stage, with the race detector. Each default invocation stages a fresh copy under `build/source.*`; `SOURCE` must match the intended profile. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
+The test target runs the stock mobile bridge, credential store, provider sign-in and remote forwarding tests for a stock stage, or the prototype mobile Go tests on `./mobileprobe` for a prototype stage, with the race detector. Each default invocation stages a fresh copy under `build/source.*`; `SOURCE` must match the intended profile. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
 
 Before Go embeds `styles.css`, `stage.sh` runs `webview-css.mjs` and checks the permission card styles. Android WebView 113 can lose the color in borders and shadows that use `color-mix()` with a variable. The build moves each affected value into a local CSS variable so WebView resolves it before parsing the shorthand. Re-stage after changing this step.
 
@@ -39,9 +39,13 @@ This produces an aligned unsigned APK. Sign a copy with your own appropriate sig
 
 For Google Play, use the [release AAB instructions](android-release.md). The APK path above is not a Play release. Build both native libraries from a fresh stage first. The pinned agent commit must be reachable from `coddy-agent/main` for GitHub Actions. If the agent change is squash-merged, update the pin to the new commit and rerun the tests before publishing this branch.
 
+### Android credential storage
+
+Use a disposable emulator and a stock debug build. Run `OUT_DIR=$PWD/build/device ./android/build.sh` after `./build-core.sh android`, then `tests/vault/run.sh emulator-5594 build/device` with the actual emulator serial. The [instrumentation test](../tests/vault/README.md) uses the app's Android Keystore alias and fresh test roots. Run the fresh-install consent test first, since instrumentation creates the wrapped key. Never reuse the debug key for a release.
+
 ### Android provider consent
 
-Build the stock core with `./build-core.sh android`, package it with `./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Grant notification permission to avoid the system prompt. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
+Build the stock core with `./build-core.sh android`, package it with `./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Grant notification permission to avoid the system prompt. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, selects device storage, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
 
 ### Android smoke test
 

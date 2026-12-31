@@ -43,7 +43,8 @@ function start(accepted = false) {
 }
 test("no provider UI or write until explicit opt-in, refusal stays local", async () => {
   const api = start();
-  await screen.findByText(/save API keys in plain text/);
+  await screen.findByText(/Android Keystore/);
+  expect(screen.getByText(/On iOS, Coddy may save API keys in plain text/)).toBeTruthy();
   expect(screen.getByText(/remote agent can receive/)).toBeTruthy();
   fireEvent.click(screen.getByText("Not now"));
   expect(screen.queryByText("Provider picker")).toBeNull();

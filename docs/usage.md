@@ -4,11 +4,13 @@ Coddy Mobile is a prototype. By default the agent runs on the device, while the 
 
 ## Start a conversation
 
-On Android and iOS, review the provider consent disclosure, then configure a provider in the standard Coddy interface. Supported web sign-in opens an external browser over HTTPS. The app stores a normal `config.yaml` and account credentials in its private storage; API keys can persist there in plain text, so use a test key with a spending limit. Check the provider and model before sending a request.
+On Android and iOS, review the provider consent disclosure, then configure a provider in the standard Coddy interface. Supported web sign-in opens an external browser over HTTPS. On Android, choose **Session only** to keep provider keys and sign-ins in memory until the app process exits. **Save on device** encrypts them with a key protected by Android Keystore and reuses them after restart. On iOS, keys can still appear in plain text in `config.yaml`. Check the provider and model before sending a request.
+
+When upgrading an older Android test build, revoke the old keys and tokens at their issuers. Coddy clears old credential fields and sign-ins before startup. Enter new credentials in Settings. If the device key becomes unavailable, unlock the device and retry. Confirm **Reset credentials** only if you intend to discard all stored credentials. Choose **Reset and use session** if the device store is no longer available. On a new installation you can go back to **Choose storage** without a reset. None of these operations deletes projects or chats.
 
 The restricted prototype engine, with its fixed provider list and literal API keys, is used only by the Android emulator smoke build.
 
-Prompts and project contents read into context can be sent to a provider. Use test data and review the [mobile privacy policy](https://coddy.dev/privacy/mobile/) and the provider's terms. Imports share a workspace; they are not separate security boundaries. There is no project export. Do not assume that app-private data or credentials are encrypted by either app. See [architecture](architecture.md) for profile differences.
+Prompts and project contents read into context can be sent to a provider. Use test data and review the [mobile privacy policy](https://coddy.dev/privacy/mobile/) and the provider's terms. Imports share a workspace; they are not separate security boundaries. There is no project export. Neither app adds encryption to projects or chats. See [architecture](architecture.md) for profile differences.
 
 <img src="assets/android-start.png" alt="Coddy Mobile start screen on Android" width="260">
 <img src="assets/ios-read.png" alt="Coddy Mobile reading the sample README on iOS" width="260">
@@ -23,7 +25,9 @@ In the existing **Environment** control, choose **Connect to**, enter a direct a
 
 For SSH forwarding, establish the tunnel on the phone with an SSH client, for example `ssh -L 127.0.0.1:22345:127.0.0.1:12345 user@laptop`, and connect to `http://127.0.0.1:22345`. The destination `127.0.0.1:12345` is the laptop's loopback address. Keep the tunnel running while connected. Cleartext HTTP to a LAN or public address is not supported; do not expose an unauthenticated HTTP server.
 
-On the remote agent, configure `httpserver.auth_token` and enable `httpserver.cors.enable` and `httpserver.cors.allow_loopback`. The loopback origin refers to the phone's local WebView, not the laptop. Select **Local (this origin)** in Environment to return to the local agent, or **Disconnect remote** on the privacy screen after withdrawal. Withdrawing local consent leaves the remote connected, so the app may still check its status. To ask the server to cancel a turn, use **Stop** in the remote chat before withdrawing or disconnecting. Disconnecting stops status checks and clears the native approval. It does not cancel a task running on the server, revoke its bearer token or delete remote data. Tokens may remain in WebView local storage without additional app encryption, including after disconnect; clear app storage or uninstall to remove local copies and revoke the token on the server.
+Set `httpserver.auth_token` on the remote. The local agent forwards approved requests, so you need not open CORS to loopback origins. Choose **Session only** for a new connection, or **Remember** to keep it across restarts if device storage is enabled. Select **Local (this origin)** in Environment to return to the local agent, or **Disconnect remote** on the privacy screen after withdrawal. Withdrawing local consent leaves the remote connected, so the app may still check its status. To ask the server to cancel a turn, use **Stop** in the remote chat before withdrawing or disconnecting. Disconnecting stops status checks and clears the native approval. It does not cancel a task running on the server, revoke its bearer token or delete remote data. Choose **Forget server** to remove local entries for that address, including configured and manually added connections. Revoke the token on the server to invalidate it.
+
+If Forget reports a storage error, the app has stopped monitoring the address but may not have removed every record. Reopen the server list after resolving the error. Coddy retries unfinished token deletion when it loads the list. If the server is still listed, choose **Forget server** again. Using **Session only** to replace a remembered connection removes the previously saved token for that manual connection.
 
 ## Import a project ZIP
 
@@ -41,7 +45,7 @@ Archives are limited to 20 MiB compressed, 100 MiB extracted, 32 MiB per file, 1
 
 On Android, the app can post generic notifications for a question, permission request, completed turn, or failed turn. When the app sees an active turn on the selected agent, it can monitor that agent in the background for up to 10 minutes. Allow notifications in Android settings. The app must see the turn while open before background monitoring can start.
 
-Remote monitoring requires an agent that supports `/coddy/attention`. Older agents can still be used in the app, but Android won't notify you about their turns. Remote polling sends the bearer token only to the approved origin and reads an attention status without conversation text or session IDs. The native monitor holds its copy of the token in memory and stops following the old agent when you disconnect or switch servers.
+Remote monitoring requires a bearer token and an agent that supports `/coddy/attention`. Without a token, the app can forward unauthenticated requests but does not monitor remote turns. Older agents can still be used in the app, but Android won't notify you about their turns. Remote polling sends the bearer token only to the approved origin and reads an attention status without conversation text or session IDs. The native monitor requests the current token for each poll and stops following the old agent when you disconnect or switch servers.
 
 Do not rely on work completing or notifications arriving after the app leaves the foreground. Platform behavior depends on the build and operating system. Reopen the app to check the conversation.
 

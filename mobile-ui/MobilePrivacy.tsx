@@ -14,7 +14,7 @@ const copy = {
     remote:
       "On Android, a remote agent can receive your server token, messages, attachments and other data you send or access there. Its operator and provider handle that data under their own policies.",
     settings:
-      "Coddy may save API keys in plain text in its private directory. Use a test key with a spending limit. You can withdraw consent in Settings under Privacy policy. This does not erase data already sent.",
+      "On Android, keep provider credentials for this session or protect saved keys and sign-ins with Android Keystore. On iOS, Coddy may save API keys in plain text. You can withdraw consent in Settings under Privacy policy. This does not erase data already sent.",
     policy: "Privacy policy",
     accept: "Allow and continue",
     decline: "Not now",
@@ -46,7 +46,7 @@ const copy = {
     remote:
       "На Android удалённый агент может получить токен сервера, сообщения, вложения и другие данные, которые Вы отправляете или открываете на нём. Оператор сервера и провайдер обрабатывают их по своим правилам.",
     settings:
-      'Coddy может сохранить API-ключ открытым текстом в закрытом каталоге приложения. Используйте тестовый ключ с лимитом расходов. Отозвать согласие можно в настройках в разделе "Политика конфиденциальности". Это не удалит уже отправленные данные.',
+      'На Android можно оставить ключи и данные входа в памяти до завершения процесса или сохранить их с защитой Android Keystore. На iOS Coddy может записать API-ключи открытым текстом. Отозвать согласие можно в настройках в разделе "Политика конфиденциальности". Это не удалит уже отправленные данные.',
     policy: "Политика конфиденциальности (EN)",
     accept: "Разрешить и продолжить",
     decline: "Не сейчас",

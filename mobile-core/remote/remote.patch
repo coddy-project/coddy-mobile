@@ -1,0 +1,351 @@
+--- a/external/httpserver/server.go
++++ b/external/httpserver/server.go
+@@ -45,13 +45,15 @@
+ 
+ // Server serves OpenAI-compatible HTTP endpoints.
+ type Server struct {
+-	editorTurns       sync.Map // per-submission editor keys to private mailboxes
+-	workspaceMediaKey string
+-	cfgAt             atomic.Pointer[config.Config]
+-	mgr               *session.Manager
+-	log               *slog.Logger
+-	defaultCWD        string
+-	mux               *http.ServeMux
++	mobileRemotes      mobileRemoteState
++	configForgetRemote func(string) error
++	editorTurns        sync.Map // per-submission editor keys to private mailboxes
++	workspaceMediaKey  string
++	cfgAt              atomic.Pointer[config.Config]
++	mgr                *session.Manager
++	log                *slog.Logger
++	defaultCWD         string
++	mux                *http.ServeMux
+ 
+ 	updates              func() updateService
+ 	requestUpdateRestart func() error
+--- a/external/httpserver/remote_forward.go
++++ b/external/httpserver/remote_forward.go
+@@ -10,10 +10,12 @@
+ 	"net/http"
+ 	"net/url"
+ 	"path"
++	"runtime"
+ 	"strings"
+ 	"time"
+ 
+ 	"github.com/EvilFreelancer/coddy-agent/credentials"
++	"github.com/EvilFreelancer/coddy-agent/internal/mobilevault"
+ 	"github.com/EvilFreelancer/coddy-agent/internal/swarm"
+ )
+ 
+@@ -76,6 +78,26 @@
+ 		return
+ 	}
+ 	route := "/coddy/remotes/" + r.PathValue("id")
++	if runtime.GOOS == "android" || mobilevault.Active() {
++		if !mobilevault.Active() {
++			http.NotFound(w, r)
++			return
++		}
++		rem, ok := s.activeMobileRemote(route)
++		if !ok {
++			http.NotFound(w, r)
++			return
++		}
++		target, err := mobileRemoteTarget(rem)
++		if err != nil {
++			http.NotFound(w, r)
++			return
++		}
++		target.Path = strings.TrimRight(target.Path, "/") + suffix
++		target.RawQuery = r.URL.RawQuery
++		forwardManagedRemote(r.Context(), w, r, target, rem.Token)
++		return
++	}
+ 	for _, rem := range cfg.HTTPServer.Remotes {
+ 		if rem.TokenRef == "" || rem.TokenRoute() != route {
+ 			continue
+@@ -156,7 +178,9 @@
+ 			req.Header.Set(name, value)
+ 		}
+ 	}
+-	req.Header.Set("Authorization", "Bearer "+token)
++	if token != "" {
++		req.Header.Set("Authorization", "Bearer "+token)
++	}
+ 	res, err := managedRemoteHTTPClient.Do(req) //nolint:gosec // G704: ManagedURL fixes the scheme and host from the configured row; only a clean API path and query come from the caller. Redirects are disabled.
+ 	if err != nil {
+ 		http.Error(w, "remote request failed", http.StatusBadGateway)
+--- a/external/httpserver/config_http.go
++++ b/external/httpserver/config_http.go
+@@ -27,6 +27,7 @@
+ 	backend.Register(s.mux)
+ 	s.configApplyPath = backend.ApplyPath
+ 	s.configUpsertProvider = backend.UpsertProvider
++	s.configForgetRemote = backend.DeleteRemotesByOrigin
+ }
+ 
+ // SetUnbuiltSections names the settings sections the form must not offer
+--- a/internal/configapi/configapi.go
++++ b/internal/configapi/configapi.go
+@@ -449,6 +449,70 @@
+ 	})
+ }
+ 
++// DeleteRemotesByOrigin removes every remote whose URL exactly matches origin.
++// The caller must verify origin before calling this method.
++func (b *Backend) DeleteRemotesByOrigin(origin string) error {
++	if len(b.Sections) > 0 && !containsString(b.Sections, "httpserver") {
++		return fmt.Errorf("%w: section httpserver is not served here", errParse)
++	}
++	return config.WithConfigFileLock(func() error {
++		c := b.Live()
++		if c == nil {
++			return errUnavailable
++		}
++		entries, err := prepareMobileCleanup(c, origin)
++		if err != nil {
++			return err
++		}
++		doc := config.ConfigToJSONDTO(c)
++		remotes := doc.HTTPServer.Remotes
++		kept := remotes[:0]
++		for _, remote := range remotes {
++			if remote.URL != origin && remote.URL != origin+"/" {
++				kept = append(kept, remote)
++			}
++		}
++		if len(kept) == len(remotes) {
++			return finishMobileCleanup(c, origin, entries)
++		}
++		doc.HTTPServer.Remotes = kept
++		body, err := json.Marshal(doc)
++		if err != nil {
++			return errSerialize
++		}
++		// The DTO omits empty remotes; deletion of the last row must instead
++		// explicitly send an empty array to the preserving parser.
++		if len(kept) == 0 {
++			var outer map[string]json.RawMessage
++			var httpSection map[string]json.RawMessage
++			if err := json.Unmarshal(body, &outer); err != nil {
++				return errSerialize
++			}
++			if err := json.Unmarshal(outer["httpserver"], &httpSection); err != nil {
++				return errSerialize
++			}
++			httpSection["remotes"] = json.RawMessage(`[]`)
++			outer["httpserver"], err = json.Marshal(httpSection)
++			if err != nil {
++				return errSerialize
++			}
++			body, err = json.Marshal(outer)
++			if err != nil {
++				return errSerialize
++			}
++		}
++		_, err = b.saveLocked(body)
++		if err != nil {
++			return err
++		}
++		installed := b.Live()
++		if installed == nil {
++			return errUnavailable
++		}
++		return finishMobileCleanup(installed, origin, entries)
++	})
++}
++
+ type NamedProvider struct {
+ 	Name             string `json:"name"`
+ 	Type             string `json:"type,omitempty"`
+--- /dev/null
++++ b/internal/config/mobile_remote_cleanup.go
+@@ -0,0 +1,41 @@
++package config
++
++import (
++	"errors"
++	"strings"
++)
++
++// MobileRemoteCredential identifies a store entry, not its secret value.
++type MobileRemoteCredential struct {
++	Name string `json:"name"`
++	URL  string `json:"url"`
++	Ref  string `json:"ref"`
++}
++
++func (c *Config) MobileRemoteCredentials(origin string) []MobileRemoteCredential {
++	var refs []MobileRemoteCredential
++	for _, r := range c.HTTPServer.Remotes {
++		if (r.URL == origin || r.URL == origin+"/") && r.TokenRef != "" {
++			refs = append(refs, MobileRemoteCredential{Name: r.Name, URL: r.URL, Ref: r.TokenRef})
++		}
++	}
++	return refs
++}
++
++// DeleteMobileRemoteCredential never deletes a credential still referenced by
++// the current configuration, even if a pending cleanup is stale.
++func (c *Config) DeleteMobileRemoteCredential(entry MobileRemoteCredential) error {
++	if c == nil || c.Paths.Credentials == nil || !validCredentialRef.MatchString(entry.Ref) {
++		return errors.New("remote credential cleanup unavailable")
++	}
++	target := (HTTPRemote{Name: entry.Name, URL: entry.URL}).credentialTarget()
++	for _, r := range c.HTTPServer.Remotes {
++		if r.TokenRef == entry.Ref && r.credentialTarget() == target {
++			return errors.New("remote credential still referenced")
++		}
++	}
++	if strings.TrimSpace(entry.URL) == "" {
++		return errors.New("invalid remote credential cleanup")
++	}
++	return c.Paths.Credentials.Delete(remoteToken, target, entry.Ref)
++}
+--- /dev/null
++++ b/internal/configapi/mobile_remote_cleanup.go
+@@ -0,0 +1,143 @@
++package configapi
++
++import (
++	"encoding/json"
++	"errors"
++	"io/fs"
++	"os"
++	"path/filepath"
++	"slices"
++
++	"github.com/EvilFreelancer/coddy-agent/internal/config"
++	"github.com/EvilFreelancer/coddy-agent/internal/mobilevault"
++)
++
++type mobileCleanupEntry struct {
++	Origin     string                        `json:"origin"`
++	Credential config.MobileRemoteCredential `json:"credential"`
++}
++
++func mobileCleanupPath() (string, error) {
++	home := os.Getenv("CODDY_HOME")
++	if home == "" {
++		return "", errors.New("remote cleanup home unavailable")
++	}
++	return filepath.Join(home, "mobile-remote-cleanup.enc"), nil
++}
++
++func readMobileCleanup() ([]mobileCleanupEntry, error) {
++	p, err := mobileCleanupPath()
++	if err != nil {
++		return nil, err
++	}
++	if !mobilevault.Persistent() {
++		if _, err := os.Stat(p); err == nil {
++			return nil, errors.New("persistent credential cleanup unavailable")
++		} else if !errors.Is(err, fs.ErrNotExist) {
++			return nil, err
++		}
++	}
++	data, err := mobilevault.Read(p)
++	if errors.Is(err, fs.ErrNotExist) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	var entries []mobileCleanupEntry
++	if err := json.Unmarshal(data, &entries); err != nil {
++		return nil, errors.New("invalid remote cleanup journal")
++	}
++	return entries, nil
++}
++
++func writeMobileCleanup(entries []mobileCleanupEntry) error {
++	p, err := mobileCleanupPath()
++	if err != nil {
++		return err
++	}
++	if len(entries) == 0 {
++		err = mobilevault.Remove(p)
++		if errors.Is(err, fs.ErrNotExist) {
++			return nil
++		}
++		return err
++	}
++	data, err := json.Marshal(entries)
++	if err != nil {
++		return err
++	}
++	return mobilevault.Write(p, data)
++}
++
++// The caller holds the config lock, so the journal, save and retry cannot race
++// another settings transaction. The encrypted journal is written first.
++func prepareMobileCleanup(c *config.Config, origin string) ([]mobileCleanupEntry, error) {
++	entries, err := readMobileCleanup()
++	if err != nil {
++		return nil, err
++	}
++	refs := c.MobileRemoteCredentials(origin)
++	changed := false
++	for _, ref := range refs {
++		entry := mobileCleanupEntry{Origin: origin, Credential: ref}
++		found := false
++		for _, existing := range entries {
++			if existing == entry {
++				found = true
++				break
++			}
++		}
++		if !found {
++			entries = append(entries, entry)
++			changed = true
++		}
++	}
++	if changed {
++		if err := writeMobileCleanup(entries); err != nil {
++			return nil, err
++		}
++	}
++	return entries, nil
++}
++
++func finishMobileCleanup(c *config.Config, origin string, entries []mobileCleanupEntry) error {
++	pending := make([]mobileCleanupEntry, 0, len(entries))
++	var result error
++	for _, entry := range entries {
++		if origin != "" && entry.Origin != origin {
++			pending = append(pending, entry)
++			continue
++		}
++		if origin == "" {
++			// A failed config install may have rolled the old binding back.
++			if slices.Contains(c.MobileRemoteCredentials(entry.Origin), entry.Credential) {
++				continue
++			}
++		}
++		if err := c.DeleteMobileRemoteCredential(entry.Credential); err != nil {
++			pending = append(pending, entry)
++			result = errors.Join(result, err)
++		}
++	}
++	if len(pending) != len(entries) {
++		result = errors.Join(result, writeMobileCleanup(pending))
++	}
++	return result
++}
++
++// RetryMobileCleanup runs when the host asks for the server list. A row whose
++// config deletion succeeded is no longer available for a second Forget click.
++func RetryMobileCleanup(live func() *config.Config) error {
++	return config.WithConfigFileLock(func() error {
++		entries, err := readMobileCleanup()
++		if err != nil || len(entries) == 0 {
++			return err
++		}
++		c := live()
++		if c == nil {
++			return errUnavailable
++		}
++		return finishMobileCleanup(c, "", entries)
++	})
++}

@@ -1,0 +1,537 @@
+--- a/internal/llm/neuraldeep_auth.go
++++ b/internal/llm/neuraldeep_auth.go
+@@ -208,8 +208,8 @@
+ 	}
+ 	neuralDeepAuthMu.Lock()
+ 	defer neuralDeepAuthMu.Unlock()
+-	data, err := os.ReadFile(path)
+-	if os.IsNotExist(err) {
++	data, err := readProviderAuth(path)
++	if errors.Is(err, os.ErrNotExist) {
+ 		return nil, nil
+ 	}
+ 	if err != nil {
+@@ -238,7 +238,7 @@
+ 	}
+ 	neuralDeepAuthMu.Lock()
+ 	defer neuralDeepAuthMu.Unlock()
+-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
++	if err := removeProviderAuth(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+ 		return err
+ 	}
+ 	return nil
+--- a/internal/llm/opencode_auth.go
++++ b/internal/llm/opencode_auth.go
+@@ -83,8 +83,8 @@
+ 	}
+ 	opencodeAuthMu.Lock()
+ 	defer opencodeAuthMu.Unlock()
+-	data, err := os.ReadFile(path)
+-	if os.IsNotExist(err) {
++	data, err := readProviderAuth(path)
++	if errors.Is(err, os.ErrNotExist) {
+ 		return nil, nil
+ 	}
+ 	if err != nil {
+@@ -116,7 +116,7 @@
+ 	defer refresh.Unlock()
+ 	opencodeAuthMu.Lock()
+ 	defer opencodeAuthMu.Unlock()
+-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
++	if err := removeProviderAuth(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+ 		return err
+ 	}
+ 	return nil
+--- a/internal/llm/devin_auth.go
++++ b/internal/llm/devin_auth.go
+@@ -196,8 +196,8 @@
+ 	}
+ 	devinAuthMu.Lock()
+ 	defer devinAuthMu.Unlock()
+-	data, err := os.ReadFile(path)
+-	if os.IsNotExist(err) {
++	data, err := readProviderAuth(path)
++	if errors.Is(err, os.ErrNotExist) {
+ 		return nil, nil
+ 	}
+ 	if err != nil {
+@@ -236,7 +236,7 @@
+ 	}
+ 	devinAuthMu.Lock()
+ 	defer devinAuthMu.Unlock()
+-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
++	if err := removeProviderAuth(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+ 		return err
+ 	}
+ 	return nil
+@@ -1025,6 +1025,9 @@
+ // the same directory, so a crash never leaves a truncated file and the data
+ // never exists on disk with looser permissions.
+ func writePrivateFileAtomic(path string, data []byte) error {
++	if mobileProviderVaultActive() {
++		return writeProviderVault(path, data)
++	}
+ 	dir := filepath.Dir(path)
+ 	if err := os.MkdirAll(dir, 0o700); err != nil {
+ 		return err
+--- a/internal/llm/codex_auth.go
++++ b/internal/llm/codex_auth.go
+@@ -5,6 +5,7 @@
+ 	"context"
+ 	"encoding/base64"
+ 	"encoding/json"
++	"errors"
+ 	"fmt"
+ 	"log/slog"
+ 	"net/http"
+@@ -135,7 +136,7 @@
+ // codexAuthPath(). A nil client is rejected by Credential rather than
+ // silently using http.DefaultClient and bypassing providers[].proxy.
+ func newCodexAuthSource(path string, httpClient *http.Client) *codexAuthSource {
+-	if strings.TrimSpace(path) == "" {
++	if !mobileProviderVaultActive() && strings.TrimSpace(path) == "" {
+ 		path = codexAuthPath()
+ 	}
+ 	return &codexAuthSource{
+@@ -152,7 +153,7 @@
+ // (config.Config.CLILoginRow).
+ func newManagedCodexAuthSource(path string, cliLogin bool, httpClient *http.Client) *codexAuthSource {
+ 	s := newCodexAuthSource(path, httpClient)
+-	if cliLogin && strings.TrimSpace(path) != "" {
++	if !mobileProviderVaultActive() && cliLogin && strings.TrimSpace(path) != "" {
+ 		fallback := codexAuthPath()
+ 		if fallback != "" && filepath.Clean(fallback) != filepath.Clean(path) {
+ 			s.fallbackPath = fallback
+@@ -206,13 +207,13 @@
+ 		return nil, "", fmt.Errorf("codex auth: could not locate auth.json (set CODEX_HOME)")
+ 	}
+ 	activePath := s.path
+-	data, err := os.ReadFile(activePath)
+-	if err != nil {
+-		if os.IsNotExist(err) && strings.TrimSpace(s.fallbackPath) != "" {
++	data, err := readProviderAuth(activePath)
++	if err != nil {
++		if errors.Is(err, os.ErrNotExist) && strings.TrimSpace(s.fallbackPath) != "" {
+ 			activePath = s.fallbackPath
+ 			data, err = os.ReadFile(activePath)
+ 		}
+-		if err != nil && os.IsNotExist(err) {
++		if err != nil && errors.Is(err, os.ErrNotExist) {
+ 			if s.fallbackPath == "" && filepath.Clean(s.path) != filepath.Clean(codexAuthPath()) {
+ 				// A row the Codex CLI login does not serve: `codex login`
+ 				// would sign in the row that login belongs to, not this one.
+@@ -235,7 +236,7 @@
+ // other fields present in the original file.
+ func (s *codexAuthSource) save(path string, auth *codexAuthFile) error {
+ 	raw := map[string]json.RawMessage{}
+-	if data, err := os.ReadFile(path); err == nil {
++	if data, err := readProviderAuth(path); err == nil {
+ 		_ = json.Unmarshal(data, &raw)
+ 	}
+ 	tokensJSON, err := json.Marshal(auth.Tokens) //nolint:gosec // G117: the tokens go back into the Codex auth.json they came from, written 0600
+@@ -274,7 +275,7 @@
+ 		path   string
+ 		source string
+ 	}{{strings.TrimSpace(path), "coddy"}}
+-	if cliPath := codexAuthPath(); cliLogin && cliPath != "" && (path == "" || filepath.Clean(cliPath) != filepath.Clean(path)) {
++	if cliPath := codexAuthPath(); !mobileProviderVaultActive() && cliLogin && cliPath != "" && (path == "" || filepath.Clean(cliPath) != filepath.Clean(path)) {
+ 		paths = append(paths, struct {
+ 			path   string
+ 			source string
+@@ -284,8 +285,8 @@
+ 		if candidate.path == "" {
+ 			continue
+ 		}
+-		data, err := os.ReadFile(candidate.path)
+-		if os.IsNotExist(err) {
++		data, err := readProviderAuth(candidate.path)
++		if errors.Is(err, os.ErrNotExist) {
+ 			continue
+ 		}
+ 		if err != nil {
+@@ -309,18 +310,23 @@
+ // or parsed counts as signed in, since a refresh rewrites it in place.
+ func CodexLoginStored(path string, cliLogin bool) bool {
+ 	candidates := []string{strings.TrimSpace(path)}
+-	if cliPath := codexAuthPath(); cliLogin && cliPath != "" {
++	if cliPath := codexAuthPath(); !mobileProviderVaultActive() && cliLogin && cliPath != "" {
+ 		candidates = append(candidates, cliPath)
+ 	}
+ 	for _, candidate := range candidates {
+ 		if candidate == "" {
+ 			continue
+ 		}
+-		fi, err := os.Stat(candidate)
+-		if err != nil || !fi.Mode().IsRegular() {
+-			continue
+-		}
+-		data, err := os.ReadFile(candidate)
++		if !mobileProviderVaultActive() {
++			fi, err := os.Stat(candidate)
++			if err != nil || !fi.Mode().IsRegular() {
++				continue
++			}
++		}
++		data, err := readProviderAuth(candidate)
++		if mobileProviderVaultActive() && errors.Is(err, os.ErrNotExist) {
++			continue
++		}
+ 		if err != nil {
+ 			return true
+ 		}
+@@ -433,13 +439,16 @@
+ 	}
+ 	codexAuthMu.Lock()
+ 	defer codexAuthMu.Unlock()
+-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
++	if err := removeProviderAuth(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+ 		return err
+ 	}
+ 	return nil
+ }
+ 
+ func writePrivateFile(path string, data []byte) error {
++	if mobileProviderVaultActive() {
++		return writeProviderVault(path, data)
++	}
+ 	dir := filepath.Dir(path)
+ 	if err := os.MkdirAll(dir, 0o700); err != nil {
+ 		return err
+--- a/internal/llm/codex_usage.go
++++ b/internal/llm/codex_usage.go
+@@ -285,14 +285,14 @@
+ 		managedPath = codexAuthPath()
+ 	}
+ 	if managedPath != "" {
+-		if data, err := os.ReadFile(managedPath); err == nil {
++		if data, err := readProviderAuth(managedPath); err == nil {
+ 			return "managed:" + filepath.Clean(managedPath), codexUsageAuthIdentity(data)
+ 		} else if !os.IsNotExist(err) {
+ 			return "managed:" + filepath.Clean(managedPath), "read-error"
+ 		}
+ 	}
+ 	cliPath := codexAuthPath()
+-	if !cliLogin {
++	if !cliLogin || mobileProviderVaultActive() {
+ 		cliPath = ""
+ 	}
+ 	if cliPath != "" && (managedPath == "" || filepath.Clean(cliPath) != filepath.Clean(managedPath)) {
+--- a/internal/llm/neuraldeep_usage.go
++++ b/internal/llm/neuraldeep_usage.go
+@@ -389,7 +389,7 @@
+ 		}
+ 	}
+ 	if strings.TrimSpace(authPath) != "" {
+-		if data, err := os.ReadFile(authPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
++		if data, err := readProviderAuth(authPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+ 			hasCredential = true
+ 			writeField("login:" + string(data))
+ 		}
+--- a/internal/llm/kimi_credentials.go
++++ b/internal/llm/kimi_credentials.go
+@@ -207,7 +207,7 @@
+ 		scoped.root = root
+ 		return scoped.loadState(region, checkIntent)
+ 	}
+-	data, err := s.readPrivate(credPath)
++	data, err := s.readCredential(credPath)
+ 	switch {
+ 	case errors.Is(err, os.ErrNotExist):
+ 		_, intentErr := s.readPrivate(intentPath)
+@@ -269,7 +269,7 @@
+ 	if err := s.invalidateLogin(region); err != nil {
+ 		return err
+ 	}
+-	if err := s.removePrivate(credPath); err != nil {
++	if err := s.removeCredential(credPath); err != nil {
+ 		return err
+ 	}
+ 	if err := s.syncDir(); err != nil {
+@@ -281,7 +281,7 @@
+ // currentGeneration reads the generation of the stored credential while the
+ // caller holds the lock; only an absent credential means generation zero.
+ func (s *KimiCredentialStore) currentGeneration(credPath string) (uint64, error) {
+-	data, err := s.readPrivate(credPath)
++	data, err := s.readCredential(credPath)
+ 	if errors.Is(err, os.ErrNotExist) {
+ 		return 0, nil
+ 	}
+@@ -322,7 +322,7 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	return s.writeDurable(credPath, data)
++	return s.writeCredential(credPath, data)
+ }
+ 
+ // writeIntent commits a refresh intent (temp file, sync, rename, and directory
+@@ -552,6 +552,30 @@
+ 	return mu
+ }
+ 
++func (s *KimiCredentialStore) writeCredential(path string, data []byte) error {
++	if mobileProviderVaultActive() {
++		return writeProviderVault(path, data)
++	}
++	return s.writeDurable(path, data)
++}
++
++func (s *KimiCredentialStore) readCredential(path string) ([]byte, error) {
++	if mobileProviderVaultActive() {
++		return readProviderAuth(path)
++	}
++	return s.readPrivate(path)
++}
++
++func (s *KimiCredentialStore) removeCredential(path string) error {
++	if mobileProviderVaultActive() {
++		if err := removeProviderAuth(path); !errors.Is(err, os.ErrNotExist) {
++			return err
++		}
++		return nil
++	}
++	return s.removePrivate(path)
++}
++
+ // readPrivate refuses links and special files within the verified private directory.
+ func (s *KimiCredentialStore) readPrivate(path string) ([]byte, error) {
+ 	name := filepath.Base(path)
+--- a/internal/config/resolve.go
++++ b/internal/config/resolve.go
+@@ -4,8 +4,11 @@
+ 	"context"
+ 	"fmt"
+ 	"log/slog"
++	"runtime"
+ 	"sort"
+ 	"strings"
++
++	"github.com/EvilFreelancer/coddy-agent/internal/mobilevault"
+ )
+ 
+ // ResolvedLLM is provider settings merged with one model entry for llm.NewProvider.
+@@ -143,6 +146,10 @@
+ // ProviderMayUseCLILogin reports whether the row named name may fall back to
+ // the CLI login of providerType when it has no login of its own (CLILoginRow).
+ func (c *Config) ProviderMayUseCLILogin(name, providerType string) bool {
++	// Android must not use or rotate credentials in CLI-owned plaintext files.
++	if runtime.GOOS == "android" || mobilevault.Active() {
++		return false
++	}
+ 	name = strings.TrimSpace(name)
+ 	return name != "" && c.CLILoginRow(providerType, name) == name
+ }
+--- a/internal/llm/grok_auth.go
++++ b/internal/llm/grok_auth.go
+@@ -47,27 +47,11 @@
+ func readGrokAccount(path string) (grokAccount, map[string]json.RawMessage, string, error) {
+ 	var account grokAccount
+ 	var top map[string]json.RawMessage
+-	info, err := os.Lstat(path)
+-	if err != nil {
+-		return account, nil, "", fmt.Errorf("grok: run grok login: %w", err)
++	raw, err := grokLoginBytes(path)
++	if err != nil {
++		return account, nil, "", err
+ 	}
+ 	const limit = 1 << 20
+-	if !info.Mode().IsRegular() || info.Size() > limit || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
+-		return account, nil, "", errors.New("grok: expected a private regular auth file of at most 1 MiB")
+-	}
+-	f, err := os.Open(path)
+-	if err != nil {
+-		return account, nil, "", err
+-	}
+-	defer func() { _ = f.Close() }()
+-	opened, err := f.Stat()
+-	if err != nil || !os.SameFile(info, opened) {
+-		return account, nil, "", errors.New("grok: auth file changed while opening")
+-	}
+-	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+-	if err != nil {
+-		return account, nil, "", err
+-	}
+ 	if len(raw) > limit || json.Unmarshal(raw, &top) != nil {
+ 		return account, nil, "", errors.New("grok: invalid auth file")
+ 	}
+@@ -88,6 +72,34 @@
+ 	return account, top, selected, nil
+ }
+ 
++func grokLoginBytes(path string) ([]byte, error) {
++	if mobileProviderVaultActive() {
++		return readProviderAuth(path)
++	}
++	info, err := os.Lstat(path)
++	if err != nil {
++		return nil, fmt.Errorf("grok: run grok login: %w", err)
++	}
++	const limit = 1 << 20
++	if !info.Mode().IsRegular() || info.Size() > limit || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
++		return nil, errors.New("grok: expected a private regular auth file of at most 1 MiB")
++	}
++	f, err := os.Open(path)
++	if err != nil {
++		return nil, err
++	}
++	defer func() { _ = f.Close() }()
++	opened, err := f.Stat()
++	if err != nil || !os.SameFile(info, opened) {
++		return nil, errors.New("grok: auth file changed while opening")
++	}
++	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
++	if err != nil {
++		return nil, err
++	}
++	return raw, nil
++}
++
+ // A fresh login needs no lock or write access to the CLI directory. Re-read
+ // after acquiring the lock: another Coddy process may already have rotated it.
+ func (s *grokStore) access(ctx context.Context) (string, error) {
+@@ -172,7 +184,12 @@
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	if err := config.AtomicWriteFile(s.Path, append(data, '\n'), 0o600); err != nil {
++	if mobileProviderVaultActive() {
++		err = writeProviderVault(s.Path, data)
++	} else {
++		err = config.AtomicWriteFile(s.Path, append(data, '\n'), 0o600)
++	}
++	if err != nil {
+ 		return "", err
+ 	}
+ 	return access, nil
+--- a/internal/llm/kimi_cli_auth.go
++++ b/internal/llm/kimi_cli_auth.go
+@@ -26,7 +26,7 @@
+ }
+ 
+ func readKimiCLIAccessToken(mode, region string, noCLILogin bool) (string, string, error) {
+-	if noCLILogin || (mode != "" && mode != "subscription") {
++	if mobileProviderVaultActive() || noCLILogin || (mode != "" && mode != "subscription") {
+ 		return "", "", ErrKimiCLILoginRequired
+ 	}
+ 	var name string
+--- a/internal/llm/devin_auth.go
++++ b/internal/llm/devin_auth.go
+@@ -299,6 +299,9 @@
+ // loadDevinCLICredentials reads the Devin CLI login. A missing file is not an
+ // error: nil comes back with the path that was looked at.
+ func loadDevinCLICredentials() (*devinCLICredentials, string, error) {
++	if mobileProviderVaultActive() {
++		return nil, "", nil
++	}
+ 	path := DevinCLICredentialsPath()
+ 	if path == "" {
+ 		return nil, "", nil
+--- a/internal/llm/kimi_credentials_login.go
++++ b/internal/llm/kimi_credentials_login.go
+@@ -116,7 +116,7 @@
+ 	}
+ 	generation, err := s.currentGeneration(cred)
+ 	if errors.Is(err, ErrKimiCredentialCorrupt) {
+-		data, readErr := s.readPrivate(cred)
++		data, readErr := s.readCredential(cred)
+ 		if readErr != nil {
+ 			return readErr
+ 		}
+@@ -154,7 +154,7 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	if err := s.writeDurable(cred, data); err != nil {
++	if err := s.writeCredential(cred, data); err != nil {
+ 		return err
+ 	}
+ 	return s.removeIntent(intent)
+--- a/internal/llm/kimi_credentials_refresh.go
++++ b/internal/llm/kimi_credentials_refresh.go
+@@ -329,7 +329,7 @@
+ 	if err != nil {
+ 		return KimiCredential{}, err
+ 	}
+-	if err := r.store.writeDurable(credPath, data); err != nil {
++	if err := r.store.writeCredential(credPath, data); err != nil {
+ 		// The server rotated the refresh token and the new credential
+ 		// could not be persisted. Leave the intent in place: the
+ 		// credential is now uncertain and must be logged in again, never
+@@ -388,7 +388,7 @@
+ 	}
+ 	data, err := json.Marshal(tombstone) //nolint:gosec // G117: this writes the credential file itself, private (0600)
+ 	if err == nil {
+-		err = r.store.writeDurable(credPath, data)
++		err = r.store.writeCredential(credPath, data)
+ 	}
+ 	if err != nil {
+ 		// The tombstone could not be committed; the intent stays so the
+--- a/internal/llm/kimi_credentials.go
++++ b/internal/llm/kimi_credentials.go
+@@ -210,7 +210,7 @@
+ 	data, err := s.readCredential(credPath)
+ 	switch {
+ 	case errors.Is(err, os.ErrNotExist):
+-		_, intentErr := s.readPrivate(intentPath)
++		_, intentErr := s.readIntent(intentPath)
+ 		if intentErr == nil {
+ 			return KimiCredential{}, KimiCredentialUncertain, nil
+ 		}
+@@ -231,7 +231,7 @@
+ 	if !checkIntent {
+ 		return cred, KimiCredentialValid, nil
+ 	}
+-	intentData, err := s.readPrivate(intentPath)
++	intentData, err := s.readIntent(intentPath)
+ 	switch {
+ 	case errors.Is(err, os.ErrNotExist):
+ 		return cred, KimiCredentialValid, nil
+@@ -325,6 +325,13 @@
+ 	return s.writeCredential(credPath, data)
+ }
+ 
++func (s *KimiCredentialStore) readIntent(path string) ([]byte, error) {
++	if mobileProviderVaultActive() {
++		return readProviderAuth(path)
++	}
++	return s.readPrivate(path)
++}
++
+ // writeIntent commits a refresh intent (temp file, sync, rename, and directory
+ // flush where available) before the refresh request it describes is allowed out.
+ // Callers hold the identity lock.
+@@ -347,6 +354,9 @@
+ 	if err != nil {
+ 		return err
+ 	}
++	if mobileProviderVaultActive() {
++		return writeProviderVault(intentPath, data)
++	}
+ 	return s.writeDurable(intentPath, data)
+ }
+ 
+@@ -362,6 +372,13 @@
+ 		scoped := *s
+ 		scoped.root = root
+ 		return scoped.removeIntent(intentPath)
++	}
++	if mobileProviderVaultActive() {
++		err := removeProviderAuth(intentPath)
++		if errors.Is(err, os.ErrNotExist) {
++			return nil
++		}
++		return err
+ 	}
+ 	if err := s.removePrivate(intentPath); err != nil {
+ 		return err
+--- a/internal/llm/kimi_credentials_login.go
++++ b/internal/llm/kimi_credentials_login.go
+@@ -137,7 +137,7 @@
+ 		return errors.New("kimi credentials: generation overflow")
+ 	}
+ 	credential.Generation = generation + 1
+-	intentData, readErr := s.readPrivate(intent)
++	intentData, readErr := s.readIntent(intent)
+ 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+ 		return readErr
+ 	}

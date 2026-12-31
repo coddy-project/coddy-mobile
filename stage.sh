@@ -34,11 +34,17 @@ git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-
 if [[ $profile == stock ]]; then
     git -C "$agent" archive "$revision" cmd/coddy credentials | tar -xf - -C "$stage"
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/host.patch
+    for overlay in mobile-core/auth/auth.patch mobile-core/remote/remote.patch mobile-core/remote-ui.patch; do
+        (cd "$stage" && patch -p1 -F0 -f >&2) < "$overlay"
+    done
+    cp mobile-core/auth/*.go "$stage/internal/llm/"
+    cp mobile-core/remote/*.go "$stage/external/httpserver/"
     cp mobile-core/http.go "$stage/external/httpserver/mobile_host.go"
     cp mobile-core/attention.go "$stage/external/httpserver/mobile_attention.go"
     cp mobile-core/attention_test.go "$stage/cmd/coddy/mobile_attention_test.go"
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
-    cp mobile-core/{stock,stock_test}.go "$stage/cmd/coddy/"
+    cp -R mobile-core/mobilevault "$stage/internal/"
+    cp mobile-core/{stock,stock_test,vault,vault_test}.go "$stage/cmd/coddy/"
     # Older pinned releases still rely on host.patch. Keep the transport
     # wrapper on new ones as well to cancel already admitted HTTP streams.
     if [[ -d $stage/sdk/providerconsent ]]; then
