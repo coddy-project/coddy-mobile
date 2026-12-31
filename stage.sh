@@ -1,7 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-revision=${CODDY_AGENT_SHA:-586762712c49423bdee76cfcd1edfdd2679ceaff}
+profile=${CODDY_MOBILE_TARGET:-stock}
+if [[ ${SMOKE:-0} == 1 ]]; then profile=prototype; fi
+case $profile in
+    stock) pin=31df70029aa9f4b09e16e1e07409a4f043b065d6 ;;
+    # The emulator profile still applies mobile.patch to the older onboarding UI.
+    prototype) pin=586762712c49423bdee76cfcd1edfdd2679ceaff ;;
+    *) echo 'Unknown mobile profile' >&2; exit 2 ;;
+esac
+revision=${CODDY_AGENT_SHA:-$pin}
 if [[ ! $revision =~ ^[0123456789abcdef]{40}$ ]]; then
     echo 'CODDY_AGENT_SHA must be a full lowercase 40-hex commit SHA' >&2
     exit 2
@@ -19,15 +27,12 @@ if [[ $(git -C "$agent" cat-file -t "$revision") != commit ]]; then
     echo 'Selected agent revision must exist as a commit in CODDY_AGENT' >&2
     exit 1
 fi
-profile=${CODDY_MOBILE_TARGET:-stock}
-if [[ ${SMOKE:-0} == 1 ]]; then profile=prototype; fi
-case $profile in stock|prototype) ;; *) echo 'Unknown mobile profile' >&2; exit 2 ;; esac
 mkdir -p build
 stage=$(mktemp -d build/source.XXXXXXXX)
 git -C "$agent" archive "$revision" go.mod go.sum internal external sdk docs | tar -xf - -C "$stage" --exclude='docs/assets/*'
 git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-logo-mark-flat-alert.svg,favicon-32.png,favicon.ico,apple-touch-icon.png} | tar -xf - -C "$stage"
 if [[ $profile == stock ]]; then
-    git -C "$agent" archive "$revision" cmd/coddy | tar -xf - -C "$stage"
+    git -C "$agent" archive "$revision" cmd/coddy credentials | tar -xf - -C "$stage"
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/host.patch
     cp mobile-core/http.go "$stage/external/httpserver/mobile_host.go"
     cp mobile-core/attention.go "$stage/external/httpserver/mobile_attention.go"

@@ -6,6 +6,19 @@ from pathlib import Path
 
 
 class MobileCoreTest(unittest.TestCase):
+    def test_smoke_uses_the_prototype_pin_without_overriding_explicit_revisions(self):
+        script = Path(__file__).resolve().parents[1] / 'stage.sh'
+
+        def revision(profile='stock', smoke='0', sha=''):
+            env = dict(os.environ, CODDY_MOBILE_TARGET=profile, SMOKE=smoke, CODDY_AGENT_SHA=sha)
+            return subprocess.check_output([script, '--print-revision'], env=env, text=True).strip()
+
+        prototype = revision('prototype')
+        self.assertNotEqual(prototype, revision())
+        self.assertEqual(revision(smoke='1'), prototype)
+        for profile in ('stock', 'prototype'):
+            self.assertEqual(revision(profile, sha='a' * 40), 'a' * 40)
+
     def test_device_and_simulator_use_the_same_server_as_android(self):
         root = Path(__file__).resolve().parents[1]
         stage = Path(self.enterContext(tempfile.TemporaryDirectory()))

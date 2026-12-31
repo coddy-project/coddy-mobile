@@ -4,7 +4,9 @@ These instructions build the shared Android and iOS profile from source. Run com
 
 ## Source and prerequisites
 
-Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Set `CODDY_AGENT` to an absolute path to a local coddy-agent Git checkout containing commit `586762712c49423bdee76cfcd1edfdd2679ceaff`. Staging exports that revision, installs UI dependencies with `npm ci` and builds the upstream UI. Linux and macOS default to the stock profile used by both apps; `SMOKE=1` selects the prototype profile. Set `CODDY_MOBILE_TARGET=stock` or `prototype` to select explicitly. The stock stage uses `mobile-core/` and the upstream `cmd/coddy`; the prototype stage applies `mobile.patch` and stages `engine/` as `mobileprobe`. It does not modify the upstream checkout. Dependency downloads can require network access.
+Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Run `./stage.sh --print-revision` to see which agent commit you need, even before cloning the agent. Set `CODDY_AGENT` to the absolute path of a local coddy-agent Git checkout containing that commit. Staging exports the selected revision without modifying the checkout, installs UI dependencies with `npm ci` and builds the UI. Dependency downloads can require network access.
+
+The default `stock` profile builds both apps from `mobile-core/` and the upstream `cmd/coddy`. Use an agent revision with the `credentials` package and protected remote routes (tested with 1.5.67). The `prototype` profile applies `mobile.patch` to the older onboarding UI and stages `engine/` as `mobileprobe`. Select a profile with `CODDY_MOBILE_TARGET=stock` or `CODDY_MOBILE_TARGET=prototype`. `SMOKE=1` always selects the prototype. Run `SMOKE=1 ./stage.sh --print-revision` to see its separate pin. An explicit `CODDY_AGENT_SHA` overrides the pin in either profile.
 
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent

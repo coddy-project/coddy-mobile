@@ -97,6 +97,52 @@ test("cancelling native approval does not remember a bearer token", async () => 
   expect(window.prompt).toHaveBeenCalledTimes(1);
 });
 
+test("Android preserves the host route without sending a saved token to the native bridge", async () => {
+  const env = await import("./ui/env/remoteEnv");
+  const {
+    connectConfiguredRemote,
+    refreshConfiguredRemotes,
+    snapshotConfiguredRemotes,
+  } = await import("./ui/env/configuredRemotes");
+  const url = "https://box.test";
+  const route = "/coddy/remotes/" + "a".repeat(64);
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "CoddyAndroid/1 CoddyAttention/1",
+  );
+  const prompt = vi.fn(() => "allow");
+  vi.stubGlobal("prompt", prompt);
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      httpserver: {
+        remotes: [
+          { name: "box", url, token_configured: true, token_route: route },
+        ],
+      },
+    }),
+  );
+  env.setEnv({ mode: "remote", baseUrl: "https://old.test", token: "" });
+  env.setRemoteToken(url, "saved-token");
+  await refreshConfiguredRemotes();
+  connectConfiguredRemote(snapshotConfiguredRemotes()[0]!);
+  expect(prompt).toHaveBeenNthCalledWith(1, "coddy:remote", url);
+  expect(prompt).toHaveBeenNthCalledWith(
+    2,
+    "coddy:remote-attention",
+    JSON.stringify({ origin: url, token: "" }),
+  );
+  expect(env.getRemoteToken(url)).toBe("saved-token");
+  expect(env.getEnv()).toMatchObject({
+    protectedRoot: url,
+    tokenRoute: route,
+    token: "",
+  });
+  const request = env.remoteApiRequest("/v1/models");
+  expect(request?.url).toBe(route + "/v1/models");
+  const headers = new Headers(request?.init.headers);
+  expect(headers.get("X-Coddy-Remote")).toBe("1");
+  expect(headers.has("Authorization")).toBe(false);
+});
+
 test("refusing a restored server keeps startup requests local", async () => {
   const { installRemoteFetchShim, getEnv, setEnv } =
     await import("./ui/env/remoteEnv");
@@ -118,16 +164,21 @@ test("refusing a restored server keeps startup requests local", async () => {
 });
 
 test("switching between approved Android remotes replaces native monitoring credentials", async () => {
-  const { connectRemote, getEnv, setEnv } = await import("./ui/env/remoteEnv");
+  const { connectRemote, getEnv, getRemoteToken, setEnv } =
+    await import("./ui/env/remoteEnv");
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
     "CoddyAndroid/1 CoddyAttention/1",
   );
   vi.stubGlobal(
     "prompt",
-    vi.fn(() => "allow"),
+    vi.fn(() => {
+      expect(getRemoteToken("https://new.test")).toBe("");
+      return "allow";
+    }),
   );
   setEnv({ mode: "remote", baseUrl: "https://old.test", token: "old" });
   connectRemote("https://new.test", "new");
+  expect(getRemoteToken("https://new.test")).toBe("new");
   expect(getEnv()).toMatchObject({ baseUrl: "https://new.test" });
   expect(window.prompt).toHaveBeenNthCalledWith(
     1,
