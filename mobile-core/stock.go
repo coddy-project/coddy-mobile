@@ -16,27 +16,33 @@ import (
 	"sync"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/external/httpserver"
 )
 
 // The native bridge keeps the same protocol as the native widget and ZIP importer.
 type mobileReply struct {
-	URL      string `json:"url,omitempty"`
-	Token    string `json:"token,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Folder   string `json:"folder,omitempty"`
-	Active   bool   `json:"active"`
-	Event    string `json:"event"`
-	Revision uint64 `json:"revision"`
+	StorageError bool   `json:"storageError,omitempty"`
+	Result       string `json:"result,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Token        string `json:"token,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Folder       string `json:"folder,omitempty"`
+	Active       bool   `json:"active"`
+	Event        string `json:"event"`
+	Revision     uint64 `json:"revision"`
 }
 
 type mobileRuntime struct {
 	mobileReply
-	root    string
-	consent *providerConsent
-	cancel  context.CancelFunc
-	done    chan struct{}
-	status  httpserver.MobileStatus
+	root           string
+	consent        *providerConsent
+	cancel         context.CancelFunc
+	done           chan struct{}
+	status         httpserver.MobileStatus
+	host           *credentials.Host
+	remote         httpserver.MobileRemote
+	storage, owner string
 }
 
 var mobileProcess struct {
@@ -48,8 +54,7 @@ var mobileProcess struct {
 func CoddyCall(root, request *C.char) *C.char {
 	reply, err := mobileCall(C.GoString(root), C.GoString(request))
 	if err != nil {
-		slog.Error("Mobile host", "error", err)
-		reply = mobileReply{Error: "Coddy could not complete the request"}
+		reply = mobileReply{Error: "Coddy could not complete the request", StorageError: errors.Is(err, credentials.ErrUnavailable)}
 	}
 	data, err := json.Marshal(reply)
 	if err != nil {
@@ -60,8 +65,11 @@ func CoddyCall(root, request *C.char) *C.char {
 
 func mobileCall(root, request string) (mobileReply, error) {
 	var req struct {
-		Op   string
-		Demo bool
+		Op                                 string
+		Demo                               bool
+		Storage, Key, Owner                string
+		Reset, Remember                    bool
+		Action, Origin, Name, Token, Route string
 	}
 	if err := json.Unmarshal([]byte(request), &req); err != nil {
 		return mobileReply{}, err
@@ -82,6 +90,25 @@ func mobileCall(root, request string) (mobileReply, error) {
 	}
 	if srv != nil {
 		switch req.Op {
+		case "detach":
+			if req.Owner != "" && req.Owner == srv.owner {
+				srv.owner = ""
+				_, err := srv.remote("disconnect", "", "", "", "", false)
+				return mobileReply{}, err
+			}
+			return mobileReply{}, nil
+		case "remote":
+			if req.Action != "attention" && (req.Owner == "" || req.Owner != srv.owner) {
+				return mobileReply{}, credentials.ErrUnavailable
+			}
+			if srv.host == nil || srv.remote == nil {
+				return mobileReply{}, credentials.ErrUnavailable
+			}
+			value, err := srv.remote(req.Action, req.Origin, req.Name, req.Token, req.Route, req.Remember)
+			if err != nil {
+				return mobileReply{}, credentials.ErrUnavailable
+			}
+			return mobileReply{Result: value}, nil
 		case "status":
 			if !srv.consent.allowed() {
 				return mobileReply{Event: "idle"}, nil
@@ -92,6 +119,15 @@ func mobileCall(root, request string) (mobileReply, error) {
 			folder, err := importProject(root)
 			return mobileReply{Folder: folder}, err
 		case "start":
+			if req.Storage != srv.storage || req.Reset {
+				return mobileReply{}, errors.New("storage mode already selected")
+			}
+			if srv.host != nil && srv.owner != req.Owner {
+				if _, err := srv.remote("disconnect", "", "", "", "", false); err != nil {
+					return mobileReply{}, err
+				}
+				srv.owner = req.Owner
+			}
 			return srv.mobileReply, nil
 		}
 	}
@@ -110,15 +146,22 @@ func mobileCall(root, request string) (mobileReply, error) {
 	if len(os.Args) == 0 {
 		os.Args = []string{"coddy"}
 	}
-	srv, err := launchMobile(root)
+	host, err := openMobileVault(filepath.Join(root, "coddy"), req.Storage, req.Key, req.Reset)
+	if err != nil {
+		return mobileReply{}, credentials.ErrUnavailable
+	}
+	srv, err = launchMobileHost(root, host)
 	if err != nil {
 		return mobileReply{}, err
 	}
+	srv.storage, srv.owner = req.Storage, req.Owner
 	mobileProcess.current = srv
 	return srv.mobileReply, nil
 }
 
-func launchMobile(root string) (*mobileRuntime, error) {
+func launchMobile(root string) (*mobileRuntime, error) { return launchMobileHost(root, nil) }
+
+func launchMobileHost(root string, host *credentials.Host) (*mobileRuntime, error) {
 	home, project := filepath.Join(root, "coddy"), filepath.Join(root, "project")
 	for _, dir := range []string{home, project} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -131,11 +174,15 @@ func launchMobile(root string) (*mobileRuntime, error) {
 	}
 	var secret [32]byte
 	rand.Read(secret[:])
-	srv := &mobileRuntime{root: root, consent: consent, done: make(chan struct{}), mobileReply: mobileReply{Token: hex.EncodeToString(secret[:])}}
+	srv := &mobileRuntime{root: root, host: host, consent: consent, done: make(chan struct{}), mobileReply: mobileReply{Token: hex.EncodeToString(secret[:])}}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv.cancel = cancel
+	if host != nil {
+		ctx = credentials.WithHost(ctx, host)
+	}
 	bound := make(chan string, 1)
-	ctx = httpserver.WithMobileHost(ctx, func(addr string, next http.Handler, status httpserver.MobileStatus) http.Handler {
+	ctx = httpserver.WithMobileHost(ctx, func(addr string, next http.Handler, status httpserver.MobileStatus, remote httpserver.MobileRemote) http.Handler {
+		srv.remote = remote
 		srv.status = status
 		select {
 		case bound <- addr:
@@ -197,6 +244,9 @@ func (s *mobileRuntime) guard(addr string, next http.Handler) http.Handler {
 		if !s.consent.allowed() && (strings.HasPrefix(r.URL.Path, "/coddy/") || strings.HasPrefix(r.URL.Path, "/v1/")) {
 			http.Error(w, "Provider consent required", 403)
 			return
+		}
+		if s.host != nil && strings.HasPrefix(r.URL.Path, "/coddy/remotes/") {
+			r = httpserver.AuthenticatedHostRequest(r, s.host)
 		}
 		next.ServeHTTP(w, r)
 	})

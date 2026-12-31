@@ -5,7 +5,7 @@
  		return err
  	}
 +	if wrap, ok := ctx.Value(mobileHostKey{}).(mobileHost); ok {
-+		srv.Handler = wrap(listener.Addr().String(), handler, s.mobileStatus())
++		srv.Handler = wrap(listener.Addr().String(), handler, s.mobileStatus(), s.MobileRemote)
 +	}
  	warmCtx, stopWarm := context.WithCancel(ctx)
  	warmDone := make(chan struct{})

@@ -70,6 +70,10 @@ public final class MainActivity extends Activity {
     private LinearLayout importBar;
     private boolean visible;
     private boolean coreStarted;
+    // Activity recreation must not change a running process's storage policy.
+    private static volatile String processStorage;
+    private static final ExecutorService lifecycle = Executors.newSingleThreadExecutor();
+    private final String owner = java.util.UUID.randomUUID().toString();
     private boolean statusPending;
     private RemoteAttention.Source ownedRemote;
     private final Runnable statusPoll = new Runnable() {
@@ -134,29 +138,96 @@ public final class MainActivity extends Activity {
         });
         setContentView(container);
         showMessage("Starting Coddy...");
-        worker.execute(new Runnable() {
-            @Override
-            public void run() {
-                try { startCore(RuntimeConfig.root(MainActivity.this).getAbsolutePath().getBytes(StandardCharsets.UTF_8)); }
-                catch (Exception e) { showError("Could not create Coddy storage."); }
+        if (RuntimeConfig.smoke()) {
+            startCore("demo", false);
+        } else if (processStorage != null) {
+            startCore(processStorage, false);
+        } else if (StorageKey.remembered(this) || StorageKey.hasRecords(this)) {
+            startCore("device", false);
+        } else {
+            chooseStorage();
+        }
+    }
+
+    private void chooseStorage() {
+        boolean upgrade = new File(getFilesDir(), "coddy").exists() && !getPreferences(MODE_PRIVATE).getBoolean("vault-web-v2", false);
+        String message = useRussian()
+                ? "Сохранить ключи провайдеров и данные входа с защитой Android Keystore или вводить их при каждом запуске?"
+                : "Protect provider keys and sign-ins with Android Keystore, or enter them again after the app process exits?";
+        if (upgrade) message += useRussian()
+                ? "\n\nКлючи и токены из старых версий будут удалены. Отзовите их у провайдеров и на серверах. Проекты и чаты останутся."
+                : "\n\nOld keys and tokens will be removed. Revoke them at the provider or server. Projects and chats stay on this device.";
+        new AlertDialog.Builder(this).setTitle(useRussian() ? "Хранение ключей" : "Credential storage")
+                .setMessage(message)
+                .setPositiveButton(useRussian() ? "На устройстве" : "Save on device", (d, w) -> startCore("device", false))
+                .setNegativeButton(useRussian() ? "Только на сеанс" : "Session only", (d, w) -> startCore("session", false))
+                .setOnCancelListener(d -> finish()).show();
+    }
+
+    private void storageUnavailable() {
+        mainHandler.post(() -> {
+            if (activityDestroyed) return;
+            boolean saved = StorageKey.hasRecords(this);
+            new AlertDialog.Builder(this)
+                    .setMessage(useRussian() ? "Не удалось открыть хранилище. Разблокируйте устройство и повторите попытку."
+                            : "Could not open credential storage. Unlock the device and retry.")
+                    .setPositiveButton(useRussian() ? "Повторить" : "Retry", (d, w) -> startCore("device", false))
+                    .setNegativeButton(saved ? (useRussian() ? "Сбросить ключи" : "Reset credentials")
+                            : (useRussian() ? "Выбрать режим" : "Choose storage"), (d, w) -> {
+                        if (!saved) { chooseStorage(); return; }
+                        new AlertDialog.Builder(this).setMessage(useRussian()
+                                ? "Удалить сохранённые ключи, токены и данные входа? Введите их заново после сброса. Проекты и чаты останутся."
+                                : "Delete saved keys, tokens and sign-ins? Enter them again after reset. Projects and chats stay on this device.")
+                                .setPositiveButton(useRussian() ? "Сбросить" : "Reset", (a, b) -> startCore("device", true))
+                                .setNeutralButton(useRussian() ? "Сбросить и открыть сеанс" : "Reset and use session", (a, b) -> startCore("session", true))
+                                .setNegativeButton(android.R.string.cancel, (a, b) -> finish())
+                                .setOnCancelListener(a -> finish()).show();
+                    }).setOnCancelListener(d -> finish()).show();
+        });
+    }
+
+    private void startCore(String choice, boolean reset) {
+        lifecycle.execute(() -> {
+            if (activityDestroyed) return;
+            String storage = processStorage == null ? choice : processStorage;
+            try {
+                JSONObject start = new JSONObject().put("op", "start").put("owner", owner);
+                if (RuntimeConfig.smoke()) start.put("demo", true).put("key", StorageKey.get(this));
+                else {
+                    boolean clear = reset && processStorage == null;
+                    start.put("storage", storage).put("reset", clear);
+                    if (processStorage == null) {
+                        if (!getPreferences(MODE_PRIVATE).getBoolean("vault-web-v2", false)) {
+                            LegacyWebStorage.clear(getDir("webview", MODE_PRIVATE).toPath());
+                            if (!getPreferences(MODE_PRIVATE).edit().putBoolean("vault-web-v2", true).commit())
+                                throw new java.io.IOException("Could not mark migration complete");
+                        }
+                        if ("device".equals(storage)) start.put("key", StorageKey.device(this, clear));
+                        else if (clear || !StorageKey.hasRecords(this)) StorageKey.forget(this);
+                    }
+                }
+                connectCore(start, storage);
+            } catch (Exception failure) {
+                storageUnavailable();
             }
         });
     }
 
-    private void startCore(byte[] root) {
+    private void connectCore(JSONObject start, String storage) {
         try {
-            JSONObject start = new JSONObject().put("op", "start");
-            if (RuntimeConfig.smoke()) start.put("demo", true).put("key", StorageKey.get(this));
+            byte[] root = RuntimeConfig.root(this).getAbsolutePath().getBytes(StandardCharsets.UTF_8);
             byte[] request = start.toString().getBytes(StandardCharsets.UTF_8);
-            byte[] response = CoddyNative.call(root, request);
-            java.util.Arrays.fill(request, (byte) 0);
+            byte[] response;
+            try { response = CoddyNative.call(root, request); }
+            finally { java.util.Arrays.fill(request, (byte) 0); }
             if (response == null) {
                 showError("Coddy did not return a startup response.");
                 return;
             }
             JSONObject result = new JSONObject(new String(response, StandardCharsets.UTF_8));
             if (!result.isNull("error") && !result.optString("error", "").isEmpty()) {
-                showError("Coddy could not start. Please restart the app.");
+                if (result.optBoolean("storageError")) storageUnavailable();
+                else showError("Coddy could not start. Please restart the app.");
                 return;
             }
             String url = result.getString("url");
@@ -171,6 +242,7 @@ public final class MainActivity extends Activity {
                 showError("Coddy returned an invalid local port.");
                 return;
             }
+            processStorage = storage;
             origin = url.substring(0, url.length() - 1);
             mainHandler.post(new Runnable() {
                 @Override
@@ -327,6 +399,7 @@ public final class MainActivity extends Activity {
     private boolean allowResource(WebResourceRequest request) {
         Uri url = request.getUrl();
         if (isAllowed(url)) return true;
+        if (!RuntimeConfig.smoke()) return false;
         String server = approvedRemote;
         return RemotePolicy.fromApp(origin, request.getRequestHeaders().get("Origin"), server)
                 && !request.getRequestHeaders().containsKey("Cookie")
@@ -335,7 +408,8 @@ public final class MainActivity extends Activity {
 
     private void setAttentionSource(String server, String token) {
         RemoteAttention.Source previous = RemoteAttention.current();
-        RemoteAttention.Source source = RemoteAttention.select(server, token);
+        RemoteAttention.Source source = server != null && !RuntimeConfig.smoke()
+                ? RemoteAttention.managed(server, token) : RemoteAttention.select(server, token);
         ownedRemote = server == null ? null : source;
         if (previous != source) {
             TurnService.cancelAlert(this);
@@ -345,54 +419,87 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void setRemoteAttention(String value, JsPromptResult result) {
+    private void vaultPrompt(String value, JsPromptResult result) {
+        if (value == null || value.length() > 9000) { result.cancel(); return; }
         try {
-            if (value == null || value.length() > 9000) { result.cancel(); return; }
-            JSONObject request = new JSONObject(value);
-            Object server = request.opt("origin"), token = request.opt("token");
-            if (approvedRemote != null && approvedRemote.equals(server) && token instanceof String) {
-                try {
-                    setAttentionSource(approvedRemote, (String) token);
-                    result.confirm("allow");
-                    return;
-                } catch (IllegalArgumentException invalid) {
-                    setAttentionSource(approvedRemote, "");
-                }
+            JSONObject data = new JSONObject(value);
+            String op = data.getString("op");
+            if ("list".equals(op) || "disconnect".equals(op)) {
+                runRemote(op, "", "", "", "", false, result);
+                return;
             }
-        } catch (Exception invalid) { /* Do not log the credential or the prompt payload. */ }
-        result.cancel();
-    }
-
-    private void approveRemote(String server, JsPromptResult result) {
-        if ("".equals(server)) {
-            approvedRemote = null;
-            setAttentionSource(null, null);
-            result.confirm("allow");
-        } else if (!RemotePolicy.valid(server) || server.equals(origin)) {
-            result.cancel();
-            new AlertDialog.Builder(this)
-                    .setMessage(useRussian() ? "Укажите HTTPS-адрес сервера без пути или адрес SSH-туннеля http://127.0.0.1:порт."
-                            : "Enter an HTTPS server without a path or an SSH tunnel at http://127.0.0.1:port.")
-                    .setPositiveButton(android.R.string.ok, null).show();
-        } else if (server.equals(approvedRemote)) {
-            result.confirm("allow");
-        } else {
-            new AlertDialog.Builder(this)
-                    .setTitle(useRussian() ? "Подключиться к серверу?" : "Connect to server?")
+            String server = data.getString("origin");
+            if (!RemotePolicy.valid(server) || ("connect".equals(op) && server.equals(origin))) {
+                result.cancel();
+                importMessage(useRussian() ? "Укажите HTTPS-адрес без пути или SSH-туннель http://127.0.0.1:порт."
+                        : "Enter an HTTPS origin or an SSH tunnel at http://127.0.0.1:port.");
+                return;
+            }
+            AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                    .setNegativeButton(android.R.string.cancel, (d, w) -> result.cancel())
+                    .setOnCancelListener(d -> result.cancel());
+            if ("forget".equals(op)) {
+                dialog.setTitle(useRussian() ? "Забыть сервер?" : "Forget server?")
+                        .setMessage(server + "\n\n" + (useRussian()
+                                ? "Приложение удалит подключение и остановит проверки этого сервера. Чтобы отозвать токен, удалите его на самом сервере."
+                                : "Remove this connection and stop monitoring it. To revoke the token, delete it on the server too."))
+                        .setPositiveButton(useRussian() ? "Забыть" : "Forget", (d, w) -> runRemote("forget", server, "", "", "", false, result)).show();
+                return;
+            }
+            if (!"connect".equals(op)) { result.cancel(); return; }
+            String name = data.optString("name"), token = data.optString("token"), route = data.optString("route");
+            if (!route.isEmpty() && server.equals(approvedRemote) && token.isEmpty()) {
+                runRemote("connect", server, name, token, route, false, result);
+                return;
+            }
+            dialog.setTitle(useRussian() ? "Подключиться к серверу?" : "Connect to server?")
                     .setMessage(server + "\n\n" + (useRussian() ? "Сервер получит токен, сообщения и вложения."
-                            : "This server will receive your token, messages and attachments."))
-                    .setNegativeButton(android.R.string.cancel, (dialog, which) -> result.cancel())
-                    .setOnCancelListener(dialog -> result.cancel())
-                    .setPositiveButton(useRussian() ? "Подключиться" : "Connect", (dialog, which) -> {
-                        approvedRemote = server;
-                        setAttentionSource(server, "");
-                        result.confirm("allow");
-                    }).show();
+                            : "This server will receive your token, messages and attachments."));
+            if (route.isEmpty() && "device".equals(processStorage)) {
+                dialog.setNeutralButton(useRussian() ? "Запомнить" : "Remember", (d, w) ->
+                        runRemote("connect", server, name, token, route, true, result));
+            }
+            String label = route.isEmpty() ? (useRussian() ? "На сеанс" : "Session only")
+                    : (useRussian() ? "Подключиться" : "Connect");
+            dialog.setPositiveButton(label, (d, w) -> runRemote("connect", server, name, token, route, false, result)).show();
+        } catch (Exception invalid) {
+            result.cancel();
         }
     }
 
+    private void runRemote(String action, String server, String name, String token, String route,
+                           boolean remember, JsPromptResult result) {
+        if ("disconnect".equals(action) || ("forget".equals(action) && server.equals(approvedRemote))) {
+            approvedRemote = null;
+            setAttentionSource(null, null);
+        }
+        lifecycle.execute(() -> {
+            if (activityDestroyed) return;
+            try {
+                String answer = RemoteVault.call(this, owner, action, server, name, token, route, remember);
+                mainHandler.post(() -> {
+                    if (activityDestroyed) { result.cancel(); return; }
+                    if ("connect".equals(action)) {
+                        if (!answer.matches("/coddy/remotes/[0-9a-f]{64}")) { result.cancel(); return; }
+                        approvedRemote = server;
+                        setAttentionSource(server, answer);
+                    }
+                    result.confirm("disconnect".equals(action) || "forget".equals(action) ? "ok" : answer);
+                });
+            } catch (Exception unavailable) {
+                mainHandler.post(() -> {
+                    if ("forget".equals(action)) result.confirm("incomplete");
+                    else result.cancel();
+                    if (!activityDestroyed) importMessage(useRussian() ? "Не удалось обновить подключение. Проверьте хранилище и токен."
+                            : "Could not update this connection. Check storage and the server token.");
+                });
+            }
+        });
+    }
+
     private void configureWebView(WebView view) {
-        view.getSettings().setUserAgentString(view.getSettings().getUserAgentString() + " CoddyAndroid/1 CoddyAttention/1");
+        view.getSettings().setUserAgentString(view.getSettings().getUserAgentString() + " CoddyAndroid/1 CoddyAttention/1"
+                + (RuntimeConfig.smoke() ? "" : " CoddyVault/1"));
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -458,13 +565,11 @@ public final class MainActivity extends Activity {
         view.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onJsPrompt(WebView source, String url, String message, String value, JsPromptResult result) {
-                boolean attention = "coddy:remote-attention".equals(message);
-                if (!attention && !"coddy:remote".equals(message)) return false;
+                if (!"coddy:vault".equals(message)) return false;
                 String current = source.getUrl();
-                if (activityDestroyed || source != webView || url == null || !isAllowed(Uri.parse(url))
-                        || (current != null && !isAllowed(Uri.parse(current)))) result.cancel();
-                else if (attention) setRemoteAttention(value, result);
-                else approveRemote(value, result);
+                if (RuntimeConfig.smoke() || activityDestroyed || source != webView || url == null || !isAllowed(Uri.parse(url))
+                        || current == null || !isAllowed(Uri.parse(current))) result.cancel();
+                else vaultPrompt(value, result);
                 return true;
             }
 
@@ -644,6 +749,10 @@ public final class MainActivity extends Activity {
         activityDestroyed = true;
         mainHandler.removeCallbacks(statusPoll);
         if (ownedRemote != null && ownedRemote == RemoteAttention.current()) setAttentionSource(null, null);
+        if (!RuntimeConfig.smoke()) lifecycle.execute(() -> {
+            try { RemoteVault.call(this, owner, "detach", "", "", "", "", false); }
+            catch (Exception unavailable) { android.util.Log.w("Coddy", "Could not detach the closed activity"); }
+        });
         worker.shutdown();
         WebView view = webView;
         webView = null;

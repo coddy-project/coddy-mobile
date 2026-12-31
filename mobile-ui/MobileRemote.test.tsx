@@ -207,3 +207,176 @@ test("Android hosts without the attention bridge never receive a token prompt", 
     "https://new.test",
   );
 });
+
+const vaultRoute = `/coddy/remotes/${"a".repeat(64)}`;
+const vaultOrigin = "https://vault.example";
+
+function mockVault(result: string | null) {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "CoddyAndroid/1 CoddyAttention/1 CoddyVault/1",
+  );
+  return vi.spyOn(window, "prompt").mockReturnValue(result);
+}
+
+test("vault cancellation leaves the environment local and clears legacy secrets", async () => {
+  const prompt = mockVault(null);
+  localStorage.setItem("coddy_env", JSON.stringify({ mode: "remote", baseUrl: vaultOrigin, token: "legacy" }));
+  localStorage.setItem("coddy_vault_env", JSON.stringify({ mode: "remote", baseUrl: vaultOrigin, tokenRoute: vaultRoute }));
+  localStorage.setItem("coddy_env_tokens", "legacy");
+  sessionStorage.setItem("coddy_env", "legacy");
+  sessionStorage.setItem("coddy_env_tokens", "legacy");
+  const { connectRemote, getEnv, installRemoteFetchShim } = await import("./ui/env/remoteEnv");
+  installRemoteFetchShim();
+  expect(getEnv()).toEqual({ mode: "local" });
+  expect(localStorage.getItem("coddy_env")).toBeNull();
+  expect(sessionStorage.getItem("coddy_env_tokens")).toBeNull();
+  expect(localStorage.getItem("coddy_env_tokens")).toBeNull();
+  expect(sessionStorage.getItem("coddy_env")).toBeNull();
+  expect(localStorage.getItem("coddy_vault_env")).toBeNull();
+  expect(prompt).not.toHaveBeenCalled();
+  connectRemote(vaultOrigin, "canceled-token");
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(getEnv()).toEqual({ mode: "local" });
+  expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("canceled-token");
+});
+
+test("vault manual connection, reload and disconnect keep the bearer native", async () => {
+  const prompt = mockVault(vaultRoute);
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", fetcher);
+  const env = await import("./ui/env/remoteEnv");
+  env.installRemoteFetchShim();
+  env.connectRemote(`${vaultOrigin}/`, "typed-secret", "Manual");
+  expect(prompt).toHaveBeenLastCalledWith("coddy:vault", JSON.stringify({ op: "connect", origin: vaultOrigin, name: "Manual", token: "typed-secret", route: "" }));
+  expect(env.getEnv()).toMatchObject({ protectedRoot: vaultOrigin, tokenRoute: vaultRoute, token: "" });
+  expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("typed-secret");
+  expect(localStorage.getItem("coddy_vault_env")).toBeNull();
+  expect(JSON.parse(sessionStorage.getItem("coddy_vault_env") || "null")).toEqual({
+    mode: "remote", baseUrl: vaultOrigin, name: "Manual", protectedRoot: vaultOrigin, tokenRoute: vaultRoute,
+  });
+  await fetch("/v1/models", { headers: { Authorization: "Bearer should-not-forward" } });
+  expect(fetcher.mock.calls.at(-1)?.[0]).toBe(`${vaultRoute}/v1/models`);
+  expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).has("Authorization")).toBe(false);
+  expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get("X-Coddy-Remote")).toBe("1");
+  expect(fetcher.mock.calls.at(-1)?.[1]).toMatchObject({ credentials: "same-origin", redirect: "error" });
+  await fetch(`${vaultRoute}/v1/models`);
+  expect(fetcher.mock.calls.at(-1)?.[0]).toBe(`${vaultRoute}/v1/models`);
+  await fetch("/coddy/mobile/consent?check=1", { method: "PUT" });
+  expect(fetcher.mock.calls.at(-1)).toEqual(["/coddy/mobile/consent?check=1", { method: "PUT" }]);
+  await expect(fetch(`${vaultOrigin}/v1/models`, { headers: { Authorization: "Bearer blocked" } })).rejects.toThrow("Direct remote request blocked");
+  Reflect.deleteProperty(window, "__coddyFetchShimmed");
+  vi.stubGlobal("fetch", fetcher);
+  vi.resetModules();
+  const restored = await import("./ui/env/remoteEnv");
+  restored.installRemoteFetchShim();
+  expect(prompt).toHaveBeenLastCalledWith("coddy:vault", JSON.stringify({ op: "connect", origin: vaultOrigin, name: "Manual", token: "", route: vaultRoute }));
+  prompt.mockReturnValue("ok");
+  restored.connectLocal();
+  expect(prompt).toHaveBeenLastCalledWith("coddy:vault", JSON.stringify({ op: "disconnect" }));
+  expect(restored.getEnv()).toEqual({ mode: "local" });
+});
+
+test("vault connects configured and forgets remembered records without reading browser tokens", async () => {
+  const prompt = mockVault(vaultRoute);
+  const { connectConfiguredRemote, refreshConfiguredRemotes, forgetConfiguredRemote } = await import("./ui/env/configuredRemotes");
+  const { getEnv } = await import("./ui/env/remoteEnv");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ httpserver: { remotes: [] } })));
+  connectConfiguredRemote({ url: vaultOrigin, name: "Host", token: "not-typed", hostCredentials: true, tokenRoute: vaultRoute });
+  expect(prompt).toHaveBeenLastCalledWith("coddy:vault", JSON.stringify({ op: "connect", origin: vaultOrigin, name: "Host", token: "", route: vaultRoute }));
+  prompt.mockReturnValueOnce("ok").mockReturnValue(null);
+  expect(await forgetConfiguredRemote(vaultOrigin)).toBe(true);
+  expect(prompt).toHaveBeenCalledWith("coddy:vault", JSON.stringify({ op: "forget", origin: vaultOrigin }));
+  expect(getEnv()).toEqual({ mode: "local" });
+  await refreshConfiguredRemotes();
+  expect(prompt).toHaveBeenCalledWith("coddy:vault", JSON.stringify({ op: "list" }));
+});
+
+
+test("vault merges remembered remotes but only probes the active approved route", async () => {
+  const prompt = mockVault(vaultRoute);
+  const direct = "https://unapproved.example";
+  const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({
+    httpserver: { remotes: [{ name: "Configured", url: direct, token: "configured-secret" }] },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const env = await import("./ui/env/remoteEnv");
+  const configured = await import("./ui/env/configuredRemotes");
+  env.installRemoteFetchShim();
+  env.connectRemote(vaultOrigin, "typed-secret", "Manual");
+  prompt.mockReturnValueOnce(JSON.stringify([
+    { name: "Manual", url: vaultOrigin, token_route: vaultRoute, token_configured: true },
+  ]));
+  await configured.refreshConfiguredRemotes();
+  expect(configured.configuredRemoteFor(vaultOrigin)).toMatchObject({ name: "Manual", tokenRoute: vaultRoute });
+  expect(configured.configuredRemoteFor(direct)?.token).toBeUndefined();
+  await expect(env.localFetch(direct + "/v1/models")).rejects.toThrow("Protected remote route unavailable");
+  await env.localFetch(vaultOrigin + "/v1/models", { headers: { Authorization: "Bearer ignored" } });
+  expect(fetcher.mock.calls.at(-1)?.[0]).toBe(`${vaultRoute}/v1/models`);
+  expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).has("Authorization")).toBe(false);
+  expect(fetcher.mock.calls.every(([url]) => url.startsWith("/"))).toBe(true);
+  prompt.mockReturnValue(null);
+  expect(await configured.forgetConfiguredRemote(vaultOrigin)).toBe(false);
+  expect(env.getEnv().mode).toBe("remote");
+  Reflect.deleteProperty(window, "__coddyFetchShimmed");
+  vi.stubGlobal("fetch", fetcher);
+  vi.resetModules();
+  const restored = await import("./ui/env/remoteEnv");
+  restored.installRemoteFetchShim();
+  expect(restored.getEnv()).toEqual({ mode: "local" });
+  expect(sessionStorage.getItem("coddy_vault_env")).toBeNull();
+  expect(prompt.mock.calls.slice(-2)).toEqual([
+    ["coddy:vault", JSON.stringify({ op: "connect", origin: vaultOrigin, name: "Manual", token: "", route: vaultRoute })],
+    ["coddy:vault", JSON.stringify({ op: "disconnect" })],
+  ]);
+  expect(localStorage.getItem("coddy_vault_env")).toBeNull();
+});
+
+
+test("vault Activity recreation without session storage does not restore a remote", async () => {
+  const prompt = mockVault(vaultRoute);
+  const env = await import("./ui/env/remoteEnv");
+  env.connectRemote(vaultOrigin, "typed-secret", "Manual");
+  sessionStorage.clear();
+  prompt.mockClear();
+  vi.resetModules();
+  const restored = await import("./ui/env/remoteEnv");
+  expect(restored.getEnv()).toEqual({ mode: "local" });
+  expect(prompt).not.toHaveBeenCalled();
+});
+
+test.each(["configured", "manual"])("incomplete vault Forget clears active %s remote, refreshes, and allows retry", async (kind) => {
+  const prompt = mockVault(vaultRoute);
+  const row = { name: "Host", url: vaultOrigin, token_route: vaultRoute, token_configured: true };
+  const fetcher = vi.fn(async () => Response.json({ httpserver: { remotes: kind === "configured" ? [row] : [] } }));
+  vi.stubGlobal("fetch", fetcher);
+  let forgetReply: string | null = null;
+  let remembered = true;
+  prompt.mockImplementation((_name, payload) => {
+    switch (JSON.parse(payload || "{}").op) {
+      case "list": return JSON.stringify(kind === "manual" && remembered ? [row] : []);
+      case "forget": return forgetReply;
+      case "connect": return vaultRoute;
+      default: return null;
+    }
+  });
+  const configured = await import("./ui/env/configuredRemotes");
+  const env = await import("./ui/env/remoteEnv");
+  await configured.refreshConfiguredRemotes();
+  const entry = configured.configuredRemoteFor(vaultOrigin)!;
+  configured.connectConfiguredRemote(entry);
+  expect(env.getEnv().mode).toBe("remote");
+  expect(await configured.forgetConfiguredRemote(vaultOrigin)).toBe(false);
+  expect(env.getEnv().mode).toBe("remote");
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  forgetReply = "incomplete";
+  expect(await configured.forgetConfiguredRemote(vaultOrigin)).toBe(false);
+  expect(env.getEnv()).toEqual({ mode: "local" });
+  expect(sessionStorage.getItem("coddy_vault_env")).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(configured.configuredRemoteFor(vaultOrigin)).toMatchObject({ url: vaultOrigin });
+  forgetReply = "ok";
+  remembered = false;
+  expect(await configured.forgetConfiguredRemote(vaultOrigin)).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(!!configured.configuredRemoteFor(vaultOrigin)).toBe(kind === "configured");
+});

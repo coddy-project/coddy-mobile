@@ -25,7 +25,8 @@ final class TurnStatus {
             if (!status.optString("error", "").isEmpty()) return null;
             return new TurnStatus(status.getBoolean("active"), status.getLong("revision"), status.getString("event"), status);
         }
-        String response = RemoteAttention.fetch(source);
+        String response = source.route == null ? RemoteAttention.fetch(source)
+                : RemoteAttention.fetch(source, RemoteVault.call(context, "", "attention", source.origin, "", "", source.route, false));
         if (response == null) return null;
         JSONObject status = new JSONObject(response);
         Object active = status.opt("active"), revision = status.opt("revision"), event = status.opt("event");

@@ -20,9 +20,15 @@ final class RemoteAttention {
     static final class Source {
         final String origin;
         private final String token;
+        final String route;
         final TurnOwnership monitoring = new TurnOwnership();
 
         private Source(String origin, String token) {
+            this(origin, token, null);
+        }
+
+        private Source(String origin, String token, String route) {
+            this.route = route;
             this.origin = origin;
             this.token = token;
         }
@@ -42,10 +48,22 @@ final class RemoteAttention {
         return selected;
     }
 
+    static Source managed(String origin, String route) {
+        if (!RemotePolicy.valid(origin) || !route.matches("/coddy/remotes/[0-9a-f]{64}"))
+            throw new IllegalArgumentException("Invalid managed route");
+        if (!origin.equals(selected.origin) || !route.equals(selected.route))
+            selected = new Source(origin, "", route);
+        return selected;
+    }
+
     static Source current() { return selected; }
 
     static String fetch(Source source) {
-        if (source != selected || source.origin == null || source.token.isEmpty()) return null;
+        return fetch(source, source.token);
+    }
+
+    static String fetch(Source source, String token) {
+        if (source != selected || source.origin == null || !token.matches("[!-~]{1,4096}")) return null;
         // WebView has a separate cookie store; refuse to use an installed Java cookie handler.
         if (CookieHandler.getDefault() != null) return null;
         HttpURLConnection conn = null;
@@ -55,7 +73,7 @@ final class RemoteAttention {
             conn.setConnectTimeout(TIMEOUT_MS);
             conn.setReadTimeout(TIMEOUT_MS);
             conn.setUseCaches(false);
-            conn.setRequestProperty("Authorization", "Bearer " + source.token);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Accept", "application/json");
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2 * TIMEOUT_MS);
             if (source != selected || conn.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
