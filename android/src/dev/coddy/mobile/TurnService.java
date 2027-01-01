@@ -33,14 +33,16 @@ public final class TurnService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Coddy turns", NotificationManager.IMPORTANCE_DEFAULT));
-        startForeground(1, notification("Coddy is working", true));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, getText(R.string.notification_channel), NotificationManager.IMPORTANCE_DEFAULT));
+        startForeground(1, notification(R.string.notification_working, true));
     }
-    private Notification notification(String text, boolean ongoing) {
-        Intent open = new Intent(this, MainActivity.class);
+    private Notification notification(int message, boolean ongoing) {
+        CharSequence text = getText(message);
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_sync)
-                .setContentTitle("Coddy").setContentText(text).setContentIntent(pending)
+                .setContentTitle("Coddy").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentIntent(pending)
                 .setOngoing(ongoing).setAutoCancel(!ongoing).build();
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -103,15 +105,8 @@ public final class TurnService extends Service {
         snapshot.updateLocalWidget(this);
         String event = expected.source.monitoring.record(snapshot.revision, snapshot.event, snapshot.active);
         if (event != null) {
-            String text;
-            switch (event) {
-                case "done": text = "Turn completed"; break;
-                case "error": text = "Turn failed"; break;
-                case "permission": text = "Permission requested"; break;
-                case "question": text = "Question needs your attention"; break;
-                default: text = null;
-            }
-            if (text != null) getSystemService(NotificationManager.class).notify(ALERT_ID, notification(text, false));
+            int message = TurnStatus.alertText(event);
+            if (message != 0) getSystemService(NotificationManager.class).notify(ALERT_ID, notification(message, false));
         }
         if (!snapshot.active) finish(expected);
         else handler.postDelayed(() -> poll(expected), 2000);

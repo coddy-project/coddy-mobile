@@ -31,7 +31,6 @@ public class IssueActivity extends Activity {
     private WebView browser;
     private Button back;
     private TextView error;
-    private boolean russian;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -41,7 +40,6 @@ public class IssueActivity extends Activity {
             initialized = true;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        russian = "ru".equals(getResources().getConfiguration().getLocales().get(0).getLanguage());
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -54,21 +52,21 @@ public class IssueActivity extends Activity {
         }
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        button(bar, russian ? "Закрыть" : "Close", v -> finish());
+        button(bar, R.string.issue_close, v -> finish());
         TextView title = new TextView(this);
         title.setText("github.com");
         title.setGravity(Gravity.CENTER);
         title.setSingleLine(true);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        back = button(bar, russian ? "Назад" : "Back", v -> browser.goBack());
+        back = button(bar, R.string.issue_back, v -> browser.goBack());
         back.setEnabled(false);
         root.addView(bar);
         error = new TextView(this);
         error.setGravity(Gravity.CENTER);
-        error.setText(russian ? "Не удалось открыть GitHub. Проверьте подключение." : "Could not open GitHub. Check your connection.");
+        error.setText(R.string.issue_unavailable);
         error.setVisibility(View.GONE);
         root.addView(error);
-        Button retry = button(root, russian ? "Повторить" : "Retry", v -> open());
+        Button retry = button(root, R.string.recovery_retry, v -> open());
         retry.setVisibility(View.GONE);
         browser = new WebView(this);
         browser.setSaveEnabled(false);
@@ -84,7 +82,7 @@ public class IssueActivity extends Activity {
         }
     }
 
-    private Button button(LinearLayout bar, String label, View.OnClickListener action) {
+    private Button button(LinearLayout bar, int label, View.OnClickListener action) {
         Button button = new Button(this, null, android.R.attr.borderlessButtonStyle);
         button.setAllCaps(false);
         button.setText(label);

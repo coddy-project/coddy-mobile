@@ -17,36 +17,30 @@ public final class StatusWidget extends AppWidgetProvider {
         boolean active = status.getBoolean("active");
         status.getLong("revision");
         String event = status.getString("event");
-        String label;
-        switch (event) {
-            case "done": label = "Turn completed"; break;
-            case "error": label = "Turn failed"; break;
-            case "permission": label = "Permission requested"; break;
-            case "question": label = "Question needs attention"; break;
-            case "running": label = "Turn running"; break;
-            case "idle":
-            case "": label = active ? "Turn running" : "Idle"; break;
-            default: throw new IllegalArgumentException("Unknown status event");
-        }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("label", label).apply();
+        if (event.isEmpty() || "idle".equals(event)) event = active ? "running" : "idle";
+        if (statusText(event) == R.string.widget_open) throw new IllegalArgumentException("Unknown status event");
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("event", event).apply();
         refresh(context, AppWidgetManager.getInstance(context));
     }
 
     private static void refresh(Context context, AppWidgetManager manager) {
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, StatusWidget.class));
         if (ids.length == 0) return;
-        String label = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString("label", "Open Coddy for status");
-        int layout = context.getResources().getIdentifier("status_widget", "layout", context.getPackageName());
-        int root = context.getResources().getIdentifier("widget_root", "id", context.getPackageName());
-        int text = context.getResources().getIdentifier("widget_status", "id", context.getPackageName());
-        RemoteViews views = new RemoteViews(context.getPackageName(), layout);
-        views.setTextViewText(text, label);
-        Intent open = new Intent(context, MainActivity.class);
+        String event = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("event", "");
+        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.status_widget);
+        views.setTextViewText(R.id.widget_status, context.getText(statusText(event)));
+        Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(context, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        views.setOnClickPendingIntent(root, pending);
+        views.setOnClickPendingIntent(R.id.widget_root, pending);
         manager.updateAppWidget(ids, views);
+    }
+
+    private static int statusText(String event) {
+        if ("running".equals(event)) return R.string.turn_running;
+        if ("idle".equals(event)) return R.string.turn_idle;
+        int alert = TurnStatus.alertText(event);
+        return alert != 0 ? alert : R.string.widget_open;
     }
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
