@@ -1,11 +1,12 @@
 --- a/external/httpserver/serve_http.go
 +++ b/external/httpserver/serve_http.go
-@@ -95,6 +95,9 @@
+@@ -95,6 +95,10 @@
  	if err != nil {
  		return err
  	}
 +	if wrap, ok := ctx.Value(mobileHostKey{}).(mobileHost); ok {
-+		srv.Handler = wrap(listener.Addr().String(), handler, s.mobileStatus(), s.MobileRemote)
++		defer s.mgr.Attention.CloseMobileWatch()
++		srv.Handler = wrap(listener.Addr().String(), handler, &s.mgr.Attention, s.MobileRemote)
 +	}
  	warmCtx, stopWarm := context.WithCancel(ctx)
  	warmDone := make(chan struct{})

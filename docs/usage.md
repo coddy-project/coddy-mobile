@@ -49,6 +49,14 @@ The host copies the selected ZIP to private storage, asks the core to extract it
 
 Archives are limited to 20 MiB compressed, 100 MiB extracted, 32 MiB per file, 10,000 entries and 512 bytes per path. Hidden paths, `AGENTS.md`, `CLAUDE.md`, `AGENT.md`, `node_modules` and `__MACOSX` are skipped. The importer rejects unsafe paths, symlinks, unsupported entry types and files over 1 MiB whose integer compression ratio exceeds 100. Check the reported error if an archive fails; don't assume skipped files were imported.
 
+## Background work on iPhone
+
+On iPhone, start a turn and tap **Background options** above the chat. **Enable alerts** asks for notification access. If you decline, the chat still works. You can change the permission in Settings. Coddy can alert you about a question, a permission request, completion or failure without showing the conversation.
+
+On iOS 26 or later, choose **Continue in background** while one local turn is running. If iOS accepts the request, its system activity counts up to 20 completed steps from the moment you opt in. Each completion reported by the tool stream counts, including automatic context compaction and work before you switch apps. This is a limit on the background request, not an estimate of the work left. Waiting for the model does not advance it. The request ends when the turn ends, another turn overlaps, Coddy needs your input, or iOS withdraws the time. Reopen Coddy to answer. **Stop background mode** releases the request. Use **Stop** in the chat to cancel the turn itself.
+
+On iOS 17 and 18, or when the longer mode is unavailable, Coddy can only request a short time to finish. iOS can suspend the app or end the process. Reopen the chat to check the result. See the [iOS guide](../ios/README.md#background-execution) for build and device checks.
+
 ## Background work and notifications
 
 On Android, the app can post generic notifications for a question, permission request, completed turn, or failed turn. When the app sees an active turn on the selected agent, it can monitor that agent in the background for up to 10 minutes. Allow notifications in Android settings. The app must see the turn while open before background monitoring can start.
