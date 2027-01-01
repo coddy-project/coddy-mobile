@@ -14,6 +14,8 @@ public final class IssuePolicyTest {
         check(!IssuePolicy.opens(origin, url, true, true, "POST"), "form");
         check(!IssuePolicy.opens(origin, url + "?text=private", true, true, "GET"), "query");
         check(!IssuePolicy.opens(origin, url + "#private", true, true, "GET"), "fragment");
+        check(!IssuePolicy.opens(origin, url + "/", true, true, "GET"), "trailing slash");
+        check(!IssuePolicy.opens(origin, url.replace("open-report", "%6fpen-report"), true, true, "GET"), "encoded path");
         check(!IssuePolicy.opens(origin, url.replace("1234", "4567"), true, true, "GET"), "port");
         check(IssuePolicy.NEW_ISSUE.equals("https://github.com/coddy-project/coddy-mobile/issues/new"), "empty form");
         check(IssuePolicy.allows(IssuePolicy.NEW_ISSUE, true), "new issue");

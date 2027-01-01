@@ -57,6 +57,14 @@ class MobileCoreTest(unittest.TestCase):
             result = subprocess.run([root / 'build-core.sh', target], env=env, capture_output=True)
             self.assertNotEqual(result.returncode, 0, target)
 
+    def test_android_issue_policy(self):
+        root = Path(__file__).resolve().parents[1]
+        classes = self.enterContext(tempfile.TemporaryDirectory())
+        subprocess.run(['java', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-d', classes,
+                        root / 'android/src/dev/coddy/mobile/IssuePolicy.java',
+                        root / 'tests/IssuePolicyTest.java'], check=True)
+        subprocess.run(['java', '-cp', classes, 'dev.coddy.mobile.IssuePolicyTest'], check=True)
+
     def test_android_remote_policy(self):
         root = Path(__file__).resolve().parents[1]
         classes = self.enterContext(tempfile.TemporaryDirectory())

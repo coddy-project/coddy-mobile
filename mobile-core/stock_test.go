@@ -66,6 +66,7 @@ func TestMobileStockServe(t *testing.T) {
 	}
 	decide("true")
 	get("coddy/onboarding/status", true, 200)
+	get("coddy/mobile/open-report", true, 404)
 	get("coddy/providers/codex/codex-auth", true, 200)
 	get("coddy/providers/neuraldeep/neuraldeep-auth", true, 200)
 	get("coddy/statistics", true, 200)

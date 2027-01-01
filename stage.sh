@@ -56,6 +56,7 @@ if [[ $profile == stock ]]; then
     bash tests/mobile-stock.sh "$stage" "$revision" >&2
     # Keep upstream provider/setup behavior, adding only mobile policy copy.
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/provider-transport-ui.patch
+    (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/answer-report-ui.patch
 else
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile.patch
 fi
@@ -77,7 +78,7 @@ cp webview-css.mjs tests/webview-css.test.mjs "$stage/external/ui/"
     cd "$stage/external/ui"
     npm ci --no-fund --no-audit
     if [[ $profile == stock ]]; then
-        npm test -- src/ui/onboarding src/ui/settings/BugReport.test.tsx src/ui/settings/SettingsSection.providers.test.tsx src/MobilePrivacy.test.tsx src/MobileRemote.test.tsx src/MobileProviderTransportNotice.test.tsx
+        npm test -- src/ui/onboarding src/ui/settings/BugReport.test.tsx src/ui/settings/SettingsSection.providers.test.tsx src/MobilePrivacy.test.tsx src/MobileRemote.test.tsx src/MobileProviderTransportNotice.test.tsx src/MobileAnswerReport.test.tsx
     else
         npm test -- src/ui/onboarding/mobilePicker.test.tsx src/MobilePrivacy.test.tsx
     fi

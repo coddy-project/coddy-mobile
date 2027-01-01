@@ -17,6 +17,15 @@ Prompts and project contents read into context can be sent to a provider. Use te
 <img src="assets/android-start.png" alt="Coddy Mobile start screen on Android" width="260">
 <img src="assets/ios-read.png" alt="Coddy Mobile reading the sample README on iOS" width="260">
 
+## Report an AI answer on Android
+
+In a local or remote chat, tap **Report this answer** under the reply. Read the warning. **Cancel** returns to the reply. **Open GitHub** opens GitHub inside the app. Sign in to file a public issue. Coddy does not fill in the form or send the answer or session ID. Describe the concern in your own words, for example "AI answer: unsafe advice about credentials". Do not copy the chat, files, personal details or keys. **Close** returns to Coddy without confirming delivery. For an app bug, use the bug icon in **Settings > Report a bug**.
+
+**По-русски.** В локальном или удалённом чате нажмите **Пожаловаться на ответ** под нужной репликой. Прочитайте предупреждение. **Отмена** вернёт Вас к ответу. Чтобы отправить жалобу, нажмите **Открыть GitHub** и войдите в аккаунт в окне приложения. Задачу увидят все. Coddy не заполняет форму и не передаёт в GitHub ответ или идентификатор чата. Опишите проблему своими словами. Не публикуйте переписку, файлы, личные данные и ключи. Нажмите **Закрыть**, чтобы вернуться в Coddy. Приложение не проверяет, отправили ли Вы жалобу. Об ошибке приложения сообщите через значок жука в разделе **Настройки > Сообщить об ошибке**.
+
+<img src="assets/android-report-answer.png" alt="Report this answer under a sample Android reply" width="260">
+<img src="assets/android-report-warning-ru.png" alt="Russian public issue warning before opening GitHub" width="260">
+
 ## Withdraw provider consent
 
 Open **Settings > Privacy policy > Withdraw consent**. Coddy blocks new covered requests from the local agent and closes its active provider HTTP streams. A tool or provider helper already running can continue, and the provider can still process data it received. If Coddy cannot confirm it saved the refusal, choose **Retry withdrawal** before closing the app. Retry writes the refusal again. If storage rejected every write, a restart may restore your previous choice. You can read the bundled policy while requests are off.

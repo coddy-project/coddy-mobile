@@ -1,0 +1,49 @@
+--- a/external/ui/src/ui/messages/MessageList.tsx
++++ b/external/ui/src/ui/messages/MessageList.tsx
+@@ -11,2 +11,3 @@
+ import type { TranscriptItem } from "../chat/types";
++import { useMobileAnswerReport } from "../../MobileAnswerReport";
+ import { AssistantMessage } from "./AssistantMessage";
+@@ -120,2 +121,3 @@
+ }) {
++  const report = useMobileAnswerReport();
+   // Tasks the tail has to speak for itself: while the turn runs, its own line counts them.
+@@ -260,2 +262,3 @@
+     <>
++      {report.dialog}
+       {rendered.map((idx) => {
+@@ -346,4 +349,5 @@
+             <AssistantMessage
+               key={it.id}
++              reportAction={report.button}
+               rowId={it.id}
+               content={it.content}
+--- a/external/ui/src/ui/messages/AssistantMessage.tsx
++++ b/external/ui/src/ui/messages/AssistantMessage.tsx
+@@ -17,2 +17,3 @@
+   content: string;
++  reportAction?: React.ReactNode;
+   files?: readonly TranscriptFile[];
+@@ -108,2 +109,3 @@
+       </div>
++      {props.reportAction}
+     </article>
+--- a/external/ui/src/ui/markdown/Markdown.tsx
++++ b/external/ui/src/ui/markdown/Markdown.tsx
+@@ -248,4 +248,16 @@
+ function MarkdownLink(p: AProps) {
+   const href = typeof p.href === "string" ? p.href : "";
++  // A project or a model can label a link with arbitrary text. Only the
++  // confirmation dialog may offer the native report destination.
++  if (navigator.userAgent.includes("CoddyAndroid/1")) {
++    try {
++      const target = new URL(href, document.baseURI);
++      if (target.origin === location.origin && target.pathname === "/coddy/mobile/open-report") {
++        return <span>{p.children as any}</span>;
++      }
++    } catch {
++      return <span>{p.children as any}</span>;
++    }
++  }
+   // A path in prose (remarkFilePaths): a link once it names a file of
+   // the chat's workspace, the text it was otherwise.

@@ -1,0 +1,25 @@
+.mobile-answer-report {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 48px;
+  padding: 4px 14px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mobile-answer-report:hover,
+.mobile-answer-report:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.confirm-dialog:has(.mobile-answer-report-hint) {
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
