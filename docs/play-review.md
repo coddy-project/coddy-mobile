@@ -25,7 +25,39 @@ Prepare reviewer instructions against the actual shipping build and provisioned 
 
 ## Foreground service declaration
 
-The manifest declares `specialUse`. Verify whether the shipping profile actually uses the service, and assess eligibility against [Google's requirements](https://support.google.com/googleplay/android-developer/answer/13392821). Base any declaration and video on observed behavior of the release build; do not promise background execution.
+Keep `specialUse` under review. The [Play policy](https://support.google.com/googleplay/android-developer/answer/13315670#foreground_service) requires a user-beneficial core feature, a perceptible or user-initiated start, a stop control, a reason the task cannot wait, and a bounded lifetime. A manifest entry does not establish eligibility. Recheck the [declaration requirements](https://support.google.com/googleplay/android-developer/answer/13392821?hl=en) on the submission date. If this use does not qualify, remove background monitoring and the service declaration and permissions before submission. Do not relabel polling as a file transfer.
+
+**Draft for App content.** While an agent is active, the user can ask Coddy to watch for decisions and results while using another app. The service reads only the selected agent’s current activity, revision and event. It does not run the model, transfer a project or relay conversations. A deferred job can miss a short permission or question wait and leave work blocked until the user returns. An interruption can also hide the outcome. The ongoing notification identifies the watch and offers **Stop monitoring**. The watch ends on inactivity, loss of contact or notification access, disconnect, user stop or the ten-minute limit. It does not restart after process death. [Durable catch-up](https://github.com/coddy-project/coddy-agent/issues/959) is separate.
+
+**Device record.** Record the candidate version, digest, Play track, device, OS, WebView, timestamps, observed states and failures. Repeat on a physical phone and tablet with local and confirmed remote turns. Use synthetic data. A local debug APK or the smoke profile cannot establish Play delivery or physical-device behavior.
+
+| Exercise | Check |
+| --- | --- |
+| Fresh install, Android 13+, denied permission and blocked channel | No prompt on launch. Request only after **Monitor in background** and **Start monitoring**. Denial explains settings. Chat works without a service. |
+| Home immediately, then repeat after starting a watch | No implicit start. With a watch, check the ongoing notification, rotate, return to the same activity, then background again. Verify actual agent progress separately. |
+| Permission, question, success, failure and chat cancellation | Hold each state across a poll. Check generic alerts, no prompt, answer, token, address or ID, no approval action. The agent reports cancellation as an error. Verify the service ends. |
+| Stop and restart during work, then reach 10 minutes | Stop from the notification and from the app. No cancellation or automatic restart. The original deadline still applies. Confirm no service or background traffic after expiry. |
+| Old server, missing token, loss of contact, A to B to Local | Explain unavailable alerts. Check request counts on both servers, including a delayed reply after disconnect. No new checks or stale alerts from A. No automatic retry of the turn. |
+| Process death and widget | Kill the process, complete a remote turn, then reopen. No revival or replay. The widget retains a dated local snapshot, never remote activity. |
+
+**Video for review.** Record the Play candidate from a clean start. Show a long synthetic turn, the monitoring explanation, permission grant, Home, the ongoing notification and a decision alert. Expand the notification and tap **Stop monitoring**. Show that the watch is gone and the turn is still open, then cancel in chat. Check the recording for secrets and provide a reviewer-accessible link in App content. Block submission until the candidate recording and device results are available.
+
+### Emulator findings for [#21](https://github.com/coddy-project/coddy-mobile/issues/21)
+
+Tests used stock debug APKs on an Android 16 x86_64 emulator (API 36, WebView 133.0.6943.137) with synthetic data. These were local installs, not Play builds.
+
+On `ba06152` the system asked for notifications at launch. After #29 (`3b92ee1`) it asked when the web page loaded, covering the provider consent screen before any turn. With the fix the consent screen opened without a notification prompt. Both sides of the comparison used the same agent (`c6b248e5e4553a894a48f429472b210080895fef`). Fixed APK SHA-256: `c7015c0933e02e176e40d040f80326418887d70ee696d03f0bdde7cf3668ee8c`.
+
+![Provider consent screen before and after the fix](assets/android-monitoring-permission.png)
+
+On the fixed APK, denying notifications left the service off. Granting access started the requested watch. Stopping from the app or notification did not cancel the active work or restart monitoring. With a confirmed synthetic remote held active, the service ended at the ten-minute limit (598 seconds after checking foreground promotion about three seconds into the watch). The request count stayed at 322 over the next six seconds. A new watch worked after an observed inactive state. HTTP 503 ended the watch with a generic alert. HTTP 404 stopped polling until **Check again**. After switching A to B and then disconnecting B, the respective counters stayed at 352 and 10 over six-second checks.
+
+Killing the app process during a watch and completing the remote turn while it was gone produced neither a resumed service nor a replayed notification on reopening. The server count remained at 371. Repeat on the Play candidate, including channel blocking, real network loss, launcher widget layout and an in-place upgrade.
+
+Earlier checks and the recording used the 1.5.73 agent revision `bbce22a464c9fbfd7f9feab2156b87f1399ec0b2` (APK SHA-256 `659bad47609b73c0fe2b7b3c3b241e50bb34b622455d1ce0578ee76299bf1cef`).
+
+- **Local agent.** Going Home immediately after sending did not start a watch. After returning, starting and then stopping the watch from the notification left the chat running. Rotation kept the same service during a later watch. Chat cancellation ended the watch and produced the combined failure/cancellation alert. [Emulator recording](assets/android-monitoring.mp4) (28 seconds, pauses shortened, permission already granted).
+- **Confirmed test servers.** Synthetic status changes produced permission, question, completion and failure alerts without chat text. The widget's stored local event and timestamp did not change during the remote events. This checks stored data, not launcher layout.
 
 ## Provider transport and Data safety
 

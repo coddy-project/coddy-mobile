@@ -1,11 +1,11 @@
 package dev.coddy.mobile;
 
-import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
+import android.content.SharedPreferences;
+import android.text.format.DateUtils;
 import android.widget.RemoteViews;
 import org.json.JSONObject;
 
@@ -19,20 +19,26 @@ public final class StatusWidget extends AppWidgetProvider {
         String event = status.getString("event");
         if (event.isEmpty() || "idle".equals(event)) event = active ? "running" : "idle";
         if (statusText(event) == R.string.widget_open) throw new IllegalArgumentException("Unknown status event");
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("event", event).apply();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        long age = now - prefs.getLong("time", 0);
+        if (event.equals(prefs.getString("event", "")) && age >= 0 && age < DateUtils.MINUTE_IN_MILLIS) return;
+        prefs.edit().remove("label").putString("event", event).putLong("time", now).apply();
         refresh(context, AppWidgetManager.getInstance(context));
     }
 
     private static void refresh(Context context, AppWidgetManager manager) {
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, StatusWidget.class));
         if (ids.length == 0) return;
-        String event = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("event", "");
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        int event = statusText(prefs.getString("event", ""));
+        long time = prefs.getLong("time", 0);
+        String label = event == R.string.widget_open || time <= 0 ? context.getString(R.string.widget_open)
+                : context.getString(R.string.watch_local, DateUtils.formatDateTime(context, time,
+                        DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_TIME), context.getString(event));
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.status_widget);
-        views.setTextViewText(R.id.widget_status, context.getText(statusText(event)));
-        Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pending = PendingIntent.getActivity(context, 0, open,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        views.setOnClickPendingIntent(R.id.widget_root, pending);
+        views.setTextViewText(R.id.widget_status, label);
+        views.setOnClickPendingIntent(R.id.widget_root, TurnService.openApp(context));
         manager.updateAppWidget(ids, views);
     }
 

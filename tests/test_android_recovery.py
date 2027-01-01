@@ -45,6 +45,11 @@ class AndroidRecoveryTest(unittest.TestCase):
         self.assertIn('Intent.createChooser', main)
         self.assertNotIn('e.getMessage()', main)
 
+    def test_page_recovery_cannot_prompt_for_notifications_or_start_a_watch(self):
+        main = (JAVA / 'MainActivity.java').read_text()
+        self.assertNotIn('android.permission.POST_NOTIFICATIONS', main)
+        self.assertNotIn('startForegroundService(', main)
+
     def test_renderer_loss_never_guesses_a_target_or_replays_a_document(self):
         main = (JAVA / 'MainActivity.java').read_text()
         renderer = main.split('public boolean onRenderProcessGone', 1)[1].split('            }', 1)[0]
@@ -69,6 +74,14 @@ class AndroidRecoveryTest(unittest.TestCase):
             compiler = ['javac'] if shutil.which('javac') else ['java', '-m', 'jdk.compiler/com.sun.tools.javac.Main']
             subprocess.run([*compiler, '-d', output, str(source), str(ROOT / 'tests/AndroidRecoveryTest.java')], check=True)
             subprocess.run(['java', '-cp', output, 'dev.coddy.mobile.AndroidRecoveryTest'], check=True)
+
+    def test_status_read_gate_coalesces_hints_without_losing_wakes(self):
+        with tempfile.TemporaryDirectory() as output:
+            compiler = ['javac'] if shutil.which('javac') else ['java', '-m', 'jdk.compiler/com.sun.tools.javac.Main']
+            subprocess.run([*compiler, '-d', output, str(JAVA / 'StatusReadGate.java'),
+                            str(JAVA / 'TurnOwnership.java'),
+                            str(ROOT / 'tests/StatusReadGateTest.java')], check=True)
+            subprocess.run(['java', '-cp', output, 'dev.coddy.mobile.StatusReadGateTest'], check=True)
 
 
 if __name__ == '__main__':
