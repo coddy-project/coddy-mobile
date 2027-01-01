@@ -54,6 +54,8 @@ if [[ $profile == stock ]]; then
     cp mobile-core/{stock,stock_test,vault,vault_test}.go "$stage/cmd/coddy/"
     cp mobile-core/{provider_policy,provider_policy_test,provider_transport_*}.go "$stage/cmd/coddy/"
     bash tests/mobile-stock.sh "$stage" "$revision" >&2
+    # The app package owns updates. The binary updater would contact GitHub before consent.
+    (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/no-self-update.patch
     # Keep upstream provider/setup behavior, adding only mobile policy copy.
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/provider-transport-ui.patch
 else
