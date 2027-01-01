@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 profile=${CODDY_MOBILE_TARGET:-stock}
 if [[ ${SMOKE:-0} == 1 ]]; then profile=prototype; fi
 case $profile in
-    stock) pin=31df70029aa9f4b09e16e1e07409a4f043b065d6 ;;
+    stock) pin=c73fc09e7f8ed2ddcd68e7b4275f37ff15759524 ;;
     # The emulator profile still applies mobile.patch to the older onboarding UI.
     prototype) pin=586762712c49423bdee76cfcd1edfdd2679ceaff ;;
     *) echo 'Unknown mobile profile' >&2; exit 2 ;;
@@ -32,6 +32,13 @@ stage=$(mktemp -d build/source.XXXXXXXX)
 git -C "$agent" archive "$revision" go.mod go.sum internal external sdk docs | tar -xf - -C "$stage" --exclude='docs/assets/*'
 git -C "$agent" archive "$revision" docs/assets/{coddy-logo-mark-flat.svg,coddy-logo-mark-flat-alert.svg,favicon-32.png,favicon.ico,apple-touch-icon.png} | tar -xf - -C "$stage"
 if [[ $profile == stock ]]; then
+    # A stock build must not fall back to an agent without host enforcement.
+    for sdk in providerconsent providertransport; do
+        if [[ ! -d $stage/sdk/$sdk ]]; then
+            echo "Agent revision $revision lacks sdk/$sdk required by the stock mobile host" >&2
+            exit 1
+        fi
+    done
     git -C "$agent" archive "$revision" cmd/coddy credentials | tar -xf - -C "$stage"
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/host.patch
     for overlay in mobile-core/auth/auth.patch mobile-core/remote/remote.patch mobile-core/remote-ui.patch; do
@@ -45,12 +52,10 @@ if [[ $profile == stock ]]; then
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
     cp -R mobile-core/mobilevault "$stage/internal/"
     cp mobile-core/{stock,stock_test,vault,vault_test}.go "$stage/cmd/coddy/"
-    # Older pinned releases still rely on host.patch. Keep the transport
-    # wrapper on new ones as well to cancel already admitted HTTP streams.
-    if [[ -d $stage/sdk/providerconsent ]]; then
-        cp mobile-core/{provider_policy,provider_policy_test}.go "$stage/cmd/coddy/"
-    fi
+    cp mobile-core/{provider_policy,provider_policy_test,provider_transport_*}.go "$stage/cmd/coddy/"
     bash tests/mobile-stock.sh "$stage" "$revision" >&2
+    # Keep upstream provider/setup behavior, adding only mobile policy copy.
+    (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/provider-transport-ui.patch
 else
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile.patch
 fi
@@ -72,7 +77,7 @@ cp webview-css.mjs tests/webview-css.test.mjs "$stage/external/ui/"
     cd "$stage/external/ui"
     npm ci --no-fund --no-audit
     if [[ $profile == stock ]]; then
-        npm test -- src/ui/onboarding src/ui/settings/BugReport.test.tsx src/MobilePrivacy.test.tsx src/MobileRemote.test.tsx
+        npm test -- src/ui/onboarding src/ui/settings/BugReport.test.tsx src/ui/settings/SettingsSection.providers.test.tsx src/MobilePrivacy.test.tsx src/MobileRemote.test.tsx src/MobileProviderTransportNotice.test.tsx
     else
         npm test -- src/ui/onboarding/mobilePicker.test.tsx src/MobilePrivacy.test.tsx
     fi

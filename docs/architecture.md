@@ -6,6 +6,8 @@ Coddy Mobile is an embedded prototype, not a hardened isolation boundary. Use te
 
 Staging defaults to the stock profile on Linux and macOS. Both Android and iOS link the same stock `cmd/coddy` server through the `mobile-core` bridge and start `runServeContext` with the `http,ui,scheduler,memory,gateway,swarm,metrics,browser,desktop,computeruse` build tags. Both use app-private storage. The Android host selects a credential store before configuration loading. Supported web sign-in opens an external HTTPS browser.
 
+The stock Android host installs a process-wide provider transport policy before starting the agent. Settings cannot turn it off. Provider calls and off-device proxies require HTTPS with a trusted certificate. Direct HTTP is allowed only to numeric loopback addresses on the device, including a local SSH forward. A loopback proxy may forward provider HTTPS, but may not forward plaintext HTTP provider calls. The host cannot verify where an on-device service forwards data, and this policy does not govern a remote agent or change iOS behavior.
+
 Only the Android emulator smoke build uses the restricted prototype engine, selected by `CODDY_MOBILE_TARGET=prototype` or `SMOKE=1`. Sections marked "prototype" below describe that engine, not guarantees for the shipping apps. Verify behavior on the actual device and build; no particular OS integration, isolation, encryption or background execution is implied by using the stock server.
 
 ## Runtime and startup

@@ -21,10 +21,16 @@ elif [[ ${1:-test} != test && !( ${1:-test} == android && ${SMOKE:-0} == 1 ) ]];
     echo 'Device builds require a stock stage. Run stage.sh again.' >&2
     exit 1
 fi
+if [[ $pkg == ./cmd/coddy && ( ${1:-test} == android || ${1:-test} == test ) ]]; then
+    if [[ ! -f cmd/coddy/provider_transport_strict.go || ! -d sdk/providertransport || ( ${1:-test} == test && ! -f cmd/coddy/provider_transport_test.go ) ]]; then
+        echo 'Stock Android builds and tests require the provider transport policy. Recreate SOURCE with stage.sh.' >&2
+        exit 1
+    fi
+fi
 case ${1:-test} in
   test)
     if [[ $pkg == ./cmd/coddy ]]; then
-      go test -tags="$tags,mobilevaulttest" -race ./cmd/coddy ./internal/mobilevault ./internal/llm ./external/httpserver \
+      go test -tags="$tags,mobilevaulttest,mobileandroidpolicytest" -race ./cmd/coddy ./internal/mobilevault ./internal/llm ./external/httpserver \
         -run 'TestMobile|TestProviderConsent|TestManagedRemoteForward'
     else
       go test -tags="$tags" -race "$pkg"

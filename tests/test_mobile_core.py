@@ -25,6 +25,9 @@ class MobileCoreTest(unittest.TestCase):
         stock = stage / 'cmd/coddy/stock.go'
         stock.parent.mkdir(parents=True)
         stock.touch()
+        strict = stock.with_name('provider_transport_strict.go')
+        strict.touch()
+        (stage / 'sdk/providertransport').mkdir(parents=True)
         for name, body in [('go', 'if [ "$1" = build ]; then echo "$@"; fi'), ('xcrun', 'echo /mock-sdk')]:
             cmd = stage / name
             cmd.write_text('#!/bin/sh\n' + body + '\n')
@@ -39,6 +42,16 @@ class MobileCoreTest(unittest.TestCase):
                 self.assertEqual(call.split()[-1], './cmd/coddy')
                 flags.add(next(a for a in call.split() if a.startswith('-tags=')))
         self.assertEqual(len(flags), 1)
+        test = [root / 'build-core.sh', 'test']
+        missing = subprocess.run(test, env=env, capture_output=True)
+        self.assertNotEqual(missing.returncode, 0, 'old stage without transport tests was accepted')
+        strict.with_name('provider_transport_test.go').touch()
+        subprocess.run(test, env=env, check=True)
+        strict.unlink()
+        self.assertNotEqual(subprocess.run(test, env=env, capture_output=True).returncode, 0)
+        result = subprocess.run([root / 'build-core.sh', 'android'], env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'require the provider transport policy', result.stderr)
         stock.unlink()
         for target in ('android', 'iphoneos', 'iphonesimulator'):
             result = subprocess.run([root / 'build-core.sh', target], env=env, capture_output=True)
