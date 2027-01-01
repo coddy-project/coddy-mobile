@@ -69,6 +69,10 @@ grep -Fq '/coddy/mobile/open-report' "$stage/external/ui/src/ui/$report.tsx" || 
 }
 cp mobile-llm/consent.go "$stage/internal/llm/mobile_consent.go"
 cp mobile-ui/* "$stage/external/ui/src/"
+# Older pins have no node context. Do not fetch a second, potentially stale snapshot.
+if [[ ! -f $stage/external/ui/src/ui/capabilities.ts ]]; then
+    printf '%s\n' 'export function useCapabilities(): { status: string; acp?: string } { return { status: "legacy" }; }' > "$stage/external/ui/src/ui/capabilities.ts"
+fi
 if [[ $profile == prototype ]]; then
     cp tests/mobilePicker.test.tsx "$stage/external/ui/src/ui/onboarding/"
 fi

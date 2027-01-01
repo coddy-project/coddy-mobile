@@ -46,7 +46,9 @@ test("no provider UI or write until explicit opt-in, refusal stays local", async
   await screen.findByText(/Android Keystore/);
   expect(screen.getByText(/On iOS, Coddy may save API keys in plain text/)).toBeTruthy();
   expect(screen.getByText(/remote agent can receive/)).toBeTruthy();
+  expect(screen.getByRole("main", { name: "Share data with your AI provider?" })).toBeTruthy();
   fireEvent.click(screen.getByText("Not now"));
+  expect(document.activeElement).toBe(screen.getByRole("heading"));
   expect(screen.queryByText("Provider picker")).toBeNull();
   expect(api).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText("Review data sharing"));

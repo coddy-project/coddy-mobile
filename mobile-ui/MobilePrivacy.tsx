@@ -26,6 +26,9 @@ const copy = {
     pending:
       "Coddy could not confirm your withdrawal. Provider requests may still be running. If the decision was not saved, your previous choice may return after restart. Retry withdrawal before closing the app.",
     disconnect: "Disconnect remote",
+    unavailable: "Could not reconnect to the selected server",
+    recovery: "Check the connection and approve the server again. To use the agent on this device instead, disconnect first.",
+    reconnect: "Retry connection",
     remoteRemaining:
       "Withdrawing local consent does not disconnect the remote. This device may still check its status. Disconnect to stop those checks. A task already running on the server may continue, and its token stays valid until revoked on the server.",
     withdrawal:
@@ -58,6 +61,9 @@ const copy = {
     pending:
       "Coddy не подтвердил отзыв согласия. Запросы к провайдеру могут продолжаться. Если сохранить отказ не удалось, после перезапуска может вернуться прежний выбор. Повторите отзыв согласия, прежде чем закрыть приложение.",
     disconnect: "Отключиться от сервера",
+    unavailable: "Не удалось подключиться к выбранному серверу",
+    recovery: "Проверьте соединение и подтвердите выбор сервера ещё раз. Чтобы работать с агентом на устройстве, сначала отключитесь от сервера.",
+    reconnect: "Повторить подключение",
     remoteRemaining:
       "Отзыв согласия на устройстве не отключает удалённый сервер. Приложение может продолжать проверять состояние сервера. Чтобы остановить проверки, отключитесь от него. Запущенная на сервере задача может продолжиться. Токен действует, пока его не отзовут на сервере.",
     withdrawal:
@@ -137,7 +143,14 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const enabled = state === "on" || state === "demo";
-  const hasRemote = getEnv().mode === "remote";
+  const heading = useRef<HTMLHeadingElement>(null);
+  const target = getEnv();
+  const hasRemote = target.mode === "remote";
+  const blocked = enabled && hasRemote && !("tokenRoute" in target && target.tokenRoute) &&
+    /(?:^|\s)CoddyVault\/1(?:\s|$)/.test(navigator.userAgent);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [state, blocked]);
 
   async function decision(accepted?: boolean, signal?: AbortSignal) {
     if (accepted === false) {
@@ -195,15 +208,21 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
   }, [open]);
   return (
     <>
-      {enabled ? (
+      {enabled && !blocked ? (
         children
       ) : (
-        <main className="mobile-consent">
+        <main className="mobile-consent" aria-labelledby={blocked || state === "ask" || state === "off" ? "mobile-heading" : undefined}>
           <div>
             <strong>Coddy Mobile</strong>
+            {blocked && (
+              <>
+                <h1 id="mobile-heading" tabIndex={-1} ref={heading}>{text.unavailable}</h1>
+                <p>{text.recovery}</p>
+              </>
+            )}
             {state === "ask" && (
               <>
-                <h1>{text.title}</h1>
+                <h1 id="mobile-heading" tabIndex={-1} ref={heading}>{text.title}</h1>
                 <p>{text.provider}</p>
                 <p>{text.context}</p>
                 <p>{text.remote}</p>
@@ -212,7 +231,7 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
             )}
             {state === "off" && (
               <>
-                <h1>{text.stopped}</h1>
+                <h1 id="mobile-heading" tabIndex={-1} ref={heading}>{text.stopped}</h1>
                 <p>{text.paused}</p>
               </>
             )}
@@ -220,11 +239,14 @@ export function MobilePrivacy({ children }: { children: ReactNode }) {
             {state === "withdrawal-pending" && (
               <p role="alert">{busy ? text.savingWithdrawal : text.pending}</p>
             )}
-            {hasRemote && <p>{text.remoteRemaining}</p>}
+            {hasRemote && !blocked && <p>{text.remoteRemaining}</p>}
             <button className="policy-link" onClick={() => setOpen(true)}>
               {text.policy}
             </button>
             <div className="privacy-actions">
+              {blocked && (
+                <button onClick={() => window.location.reload()}>{text.reconnect}</button>
+              )}
               {state === "ask" && (
                 <>
                   <button disabled={busy} onClick={() => setState("off")}>

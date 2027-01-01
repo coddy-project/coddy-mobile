@@ -40,6 +40,16 @@ final class TurnStatus {
         }
     }
 
+    static int alertText(String event) {
+        switch (event) {
+            case "done": return R.string.turn_done;
+            case "error": return R.string.turn_error;
+            case "permission": return R.string.turn_permission;
+            case "question": return R.string.turn_question;
+            default: return 0;
+        }
+    }
+
     void updateLocalWidget(Context context) {
         if (local == null) return;
         try { StatusWidget.updateSnapshot(context, local); }

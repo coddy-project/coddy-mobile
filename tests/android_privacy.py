@@ -52,7 +52,7 @@ def launch():
 
 adb('shell', 'cmd', 'locale', 'set-app-locales', package, '--user', '0', '--locales', 'ru-RU')
 launch()
-find('На устройстве', tap=True)
+find('Сохранить на устройстве', tap=True, scroll=True)
 find('Политика конфиденциальности (EN)', tap=True, scroll=True)
 find('Privacy policy for Coddy Mobile')
 find('Назад', tap=True)

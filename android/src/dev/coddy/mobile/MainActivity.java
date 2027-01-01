@@ -5,8 +5,9 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
-import android.content.res.Configuration;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import java.io.InputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -32,6 +33,7 @@ import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JsPromptResult;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.ValueCallback;
@@ -44,8 +46,11 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.window.OnBackInvokedDispatcher;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -70,6 +75,10 @@ public final class MainActivity extends Activity {
     private LinearLayout importBar;
     private boolean visible;
     private boolean coreStarted;
+    private boolean starting;
+    private View statusView;
+    private boolean pageCommitted;
+    private boolean pageFailed;
     // Activity recreation must not change a running process's storage policy.
     private static volatile String processStorage;
     private static final ExecutorService lifecycle = Executors.newSingleThreadExecutor();
@@ -118,8 +127,9 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureWindow();
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leaveActivity);
         container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setBackgroundColor(BACKGROUND);
@@ -137,7 +147,7 @@ public final class MainActivity extends Activity {
             }
         });
         setContentView(container);
-        showMessage("Starting Coddy...");
+        showStarting();
         if (RuntimeConfig.smoke()) {
             startCore("demo", false);
         } else if (processStorage != null) {
@@ -151,47 +161,45 @@ public final class MainActivity extends Activity {
 
     private void chooseStorage() {
         boolean upgrade = new File(getFilesDir(), "coddy").exists() && !getPreferences(MODE_PRIVATE).getBoolean("vault-web-v2", false);
-        String message = useRussian()
-                ? "Сохранить ключи провайдеров и данные входа с защитой Android Keystore или вводить их при каждом запуске?"
-                : "Protect provider keys and sign-ins with Android Keystore, or enter them again after the app process exits?";
-        if (upgrade) message += useRussian()
-                ? "\n\nКлючи и токены из старых версий будут удалены. Отзовите их у провайдеров и на серверах. Проекты и чаты останутся."
-                : "\n\nOld keys and tokens will be removed. Revoke them at the provider or server. Projects and chats stay on this device.";
-        new AlertDialog.Builder(this).setTitle(useRussian() ? "Хранение ключей" : "Credential storage")
-                .setMessage(message)
-                .setPositiveButton(useRussian() ? "На устройстве" : "Save on device", (d, w) -> startCore("device", false))
-                .setNegativeButton(useRussian() ? "Только на сеанс" : "Session only", (d, w) -> startCore("session", false))
-                .setOnCancelListener(d -> finish()).show();
+        String message = getString(R.string.storage_message);
+        if (upgrade) message += "\n\n" + getString(R.string.storage_upgrade);
+        showChoice(R.string.storage_title, message, this::finish,
+                new Choice(R.string.session_only, () -> startCore("session", false)),
+                new Choice(R.string.save_on_device, () -> startCore("device", false)),
+                new Choice(android.R.string.cancel, this::finish));
     }
 
-    private void storageUnavailable() {
+    private void storageUnavailable(String storage) {
         mainHandler.post(() -> {
-            if (activityDestroyed) return;
-            boolean saved = StorageKey.hasRecords(this);
-            new AlertDialog.Builder(this)
-                    .setMessage(useRussian() ? "Не удалось открыть хранилище. Разблокируйте устройство и повторите попытку."
-                            : "Could not open credential storage. Unlock the device and retry.")
-                    .setPositiveButton(useRussian() ? "Повторить" : "Retry", (d, w) -> startCore("device", false))
-                    .setNegativeButton(saved ? (useRussian() ? "Сбросить ключи" : "Reset credentials")
-                            : (useRussian() ? "Выбрать режим" : "Choose storage"), (d, w) -> {
-                        if (!saved) { chooseStorage(); return; }
-                        new AlertDialog.Builder(this).setMessage(useRussian()
-                                ? "Удалить сохранённые ключи, токены и данные входа? Введите их заново после сброса. Проекты и чаты останутся."
-                                : "Delete saved keys, tokens and sign-ins? Enter them again after reset. Projects and chats stay on this device.")
-                                .setPositiveButton(useRussian() ? "Сбросить" : "Reset", (a, b) -> startCore("device", true))
-                                .setNeutralButton(useRussian() ? "Сбросить и открыть сеанс" : "Reset and use session", (a, b) -> startCore("session", true))
-                                .setNegativeButton(android.R.string.cancel, (a, b) -> finish())
-                                .setOnCancelListener(a -> finish()).show();
-                    }).setOnCancelListener(d -> finish()).show();
+            if (activityDestroyed || isFinishing()) return;
+            Choice alternative = null;
+            if (!RuntimeConfig.smoke() && processStorage == null) {
+                alternative = StorageKey.hasRecords(this)
+                        ? new Choice(R.string.storage_reset_credentials, this::confirmStorageReset)
+                        : new Choice(R.string.storage_choose, this::chooseStorage);
+            }
+            showRecovery(AndroidRecovery.Code.STORAGE, R.string.recovery_storage,
+                    () -> startCore(storage, false), alternative);
         });
     }
 
+    private void confirmStorageReset() {
+        showChoice(R.string.storage_reset_credentials, getString(R.string.storage_reset_message), null,
+                new Choice(R.string.storage_reset, () -> startCore("device", true)),
+                new Choice(R.string.storage_reset_session, () -> startCore("session", true)),
+                new Choice(android.R.string.cancel, null));
+    }
+
     private void startCore(String choice, boolean reset) {
+        if (starting || activityDestroyed || isFinishing()) return;
+        starting = true;
+        showStarting();
         lifecycle.execute(() -> {
             if (activityDestroyed) return;
             String storage = processStorage == null ? choice : processStorage;
+            JSONObject start;
             try {
-                JSONObject start = new JSONObject().put("op", "start").put("owner", owner);
+                start = new JSONObject().put("op", "start").put("owner", owner);
                 if (RuntimeConfig.smoke()) start.put("demo", true).put("key", StorageKey.get(this));
                 else {
                     boolean clear = reset && processStorage == null;
@@ -206,10 +214,11 @@ public final class MainActivity extends Activity {
                         else if (clear || !StorageKey.hasRecords(this)) StorageKey.forget(this);
                     }
                 }
-                connectCore(start, storage);
             } catch (Exception failure) {
-                storageUnavailable();
+                storageUnavailable(storage);
+                return;
             }
+            connectCore(start, storage);
         });
     }
 
@@ -221,68 +230,106 @@ public final class MainActivity extends Activity {
             try { response = CoddyNative.call(root, request); }
             finally { java.util.Arrays.fill(request, (byte) 0); }
             if (response == null) {
-                showError("Coddy did not return a startup response.");
+                coreFailure(AndroidRecovery.Code.CORE_REPLY, storage);
                 return;
             }
-            JSONObject result = new JSONObject(new String(response, StandardCharsets.UTF_8));
+            JSONObject result;
+            try { result = new JSONObject(new String(response, StandardCharsets.UTF_8)); }
+            finally { java.util.Arrays.fill(response, (byte) 0); }
             if (!result.isNull("error") && !result.optString("error", "").isEmpty()) {
-                if (result.optBoolean("storageError")) storageUnavailable();
-                else showError("Coddy could not start. Please restart the app.");
+                if (result.optBoolean("storageError")) storageUnavailable(storage);
+                else coreFailure(AndroidRecovery.Code.CORE_START, storage);
                 return;
             }
             String url = result.getString("url");
             String token = result.getString("token");
             if (!url.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/")
                     || !token.matches("[0-9a-f]{64}")) {
-                showError("Coddy returned invalid startup settings.");
+                coreFailure(AndroidRecovery.Code.CORE_REPLY, storage);
                 return;
             }
-            Uri parsed = Uri.parse(url);
-            if (parsed.getPort() < 1 || parsed.getPort() > 65535) {
-                showError("Coddy returned an invalid local port.");
+            int port = Uri.parse(url).getPort();
+            if (port < 1 || port > 65535) {
+                coreFailure(AndroidRecovery.Code.CORE_REPLY, storage);
                 return;
             }
             processStorage = storage;
             origin = url.substring(0, url.length() - 1);
-            mainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (activityDestroyed) return;
-                    coreStarted = true;
-                    if (visible) { mainHandler.removeCallbacks(statusPoll); mainHandler.post(statusPoll); }
-                    installCookieAndLoad(url, token);
-                }
+            mainHandler.post(() -> {
+                if (activityDestroyed || isFinishing()) return;
+                starting = false;
+                coreStarted = true;
+                if (visible) { mainHandler.removeCallbacks(statusPoll); mainHandler.post(statusPoll); }
+                installCookieAndLoad(url, token);
             });
-        } catch (Throwable error) {
-            showError("Could not start Coddy. Please restart the app.");
+        } catch (JSONException invalid) {
+            coreFailure(AndroidRecovery.Code.CORE_REPLY, storage);
+        } catch (Exception | LinkageError unavailable) {
+            coreFailure(AndroidRecovery.Code.CORE_START, storage);
         }
     }
 
-    private void installCookieAndLoad(final String url, String token) {
-        CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(true);
-        cookies.setCookie(url, "coddy_mobile=" + token + "; Path=/; HttpOnly; SameSite=Strict",
-                new ValueCallback<Boolean>() {
-                    @Override
-                    public void onReceiveValue(Boolean accepted) {
-                        if (activityDestroyed) return;
-                        if (!Boolean.TRUE.equals(accepted)) {
-                            showMessage("Could not establish the local Coddy session. Please restart the app.");
-                            return;
-                        }
-                        CookieManager.getInstance().flush();
-                        webView = new WebView(MainActivity.this);
-                        configureWebView(webView);
-                        container.removeAllViews();
-                        importBar = createImportBar();
-                        container.addView(importBar, ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT);
-                        container.addView(webView, new LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-                        updateInputMode(getResources().getConfiguration());
-                        webView.loadUrl(url + (useRussian() ? "?lang=ru" : "?lang=en"));
-                    }
-                });
+    private void coreFailure(AndroidRecovery.Code code, String storage) {
+        mainHandler.post(() -> {
+            if (activityDestroyed || isFinishing()) return;
+            showRecovery(code, R.string.recovery_core, () -> startCore(storage, false), null);
+        });
+    }
+
+    private void installCookieAndLoad(String url, String token) {
+        Runnable retry = () -> {
+            showStarting();
+            installCookieAndLoad(url, token);
+        };
+        try {
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setAcceptCookie(true);
+            cookies.setCookie(url, "coddy_mobile=" + token + "; Path=/; HttpOnly; SameSite=Strict", accepted -> {
+                if (activityDestroyed || isFinishing()) return;
+                if (!Boolean.TRUE.equals(accepted)) {
+                    showRecovery(AndroidRecovery.Code.WEBVIEW_SESSION, R.string.recovery_session, retry, null);
+                    return;
+                }
+                try { cookies.flush(); }
+                catch (RuntimeException unavailable) {
+                    showRecovery(AndroidRecovery.Code.WEBVIEW_SESSION, R.string.recovery_session, retry, null);
+                    return;
+                }
+                openWebView(initialPage());
+            });
+        } catch (RuntimeException | LinkageError unavailable) {
+            showRecovery(AndroidRecovery.Code.WEBVIEW_INIT, R.string.recovery_webview, retry, null);
+        }
+    }
+
+    private void openWebView(String page) {
+        try {
+            webView = new WebView(this);
+            configureWebView(webView);
+            importBar = createImportBar();
+            container.addView(importBar, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            container.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            loadPage(page);
+        } catch (RuntimeException | LinkageError unavailable) {
+            releaseWebView(false);
+            showRecovery(AndroidRecovery.Code.WEBVIEW_INIT, R.string.recovery_webview, () -> openWebView(page), null);
+        }
+    }
+
+    private void loadPage(String page) {
+        clearStatus();
+        pageFailed = false;
+        webView.setVisibility(View.VISIBLE);
+        updateInputMode(getResources().getConfiguration());
+        webView.loadUrl(page);
+    }
+
+    private void maybeAskNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || !visible
+                || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED
+                || getPreferences(MODE_PRIVATE).getBoolean("notifications-requested", false)) return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("notifications-requested", true).apply();
+        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
@@ -297,11 +344,11 @@ public final class MainActivity extends Activity {
                 || (config.keyboard == Configuration.KEYBOARD_QWERTY
                     && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
                     && (config.screenWidthDp >= 960 || isInMultiWindowMode()));
-        importBar.setVisibility(desktop ? View.VISIBLE : View.GONE);
+        importBar.setVisibility(desktop && statusView == null ? View.VISIBLE : View.GONE);
         // On desktop, keep WebView's text selection and context menu intact.
         webView.setOnLongClickListener(desktop ? null : v -> {
-            new AlertDialog.Builder(this).setItems(new String[]{"Import project ZIP"},
-                    (dialog, which) -> pickZip()).setNegativeButton("Cancel", null).show();
+            new AlertDialog.Builder(this).setItems(new String[]{getString(R.string.import_action)},
+                    (dialog, which) -> pickZip()).setNegativeButton(android.R.string.cancel, null).show();
             return true;
         });
     }
@@ -316,20 +363,19 @@ public final class MainActivity extends Activity {
         Button open = new Button(this, null, android.R.attr.borderlessButtonStyle);
         open.setAllCaps(false);
         open.setTextColor(Color.rgb(255, 186, 131));
-        open.setText(useRussian() ? "Импорт ZIP    Ctrl+O" : "Import ZIP    Ctrl+O");
+        open.setText(R.string.import_shortcut);
         open.setOnClickListener(v -> pickZip());
         bar.addView(open);
         TextView hint = new TextView(this);
-        hint.setText(useRussian() ? "Перетащите ZIP на эту панель" : "Drop a ZIP file here");
-        hint.setSingleLine();
+        hint.setText(R.string.import_drop_here);
         hint.setTextColor(Color.rgb(187, 188, 214));
-        bar.addView(hint);
+        bar.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.setOnDragListener(this::handleZipDrag);
         return bar;
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (webView != null && event.getKeyCode() == KeyEvent.KEYCODE_O
+        if (webView != null && statusView == null && event.getKeyCode() == KeyEvent.KEYCODE_O
                 && event.hasModifiers(KeyEvent.META_CTRL_ON)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) pickZip();
             return true;
@@ -343,7 +389,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(picker, IMPORT_REQUEST);
         } catch (ActivityNotFoundException e) {
-            importMessage(useRussian() ? "Нет приложения для выбора файлов" : "No file picker available.");
+            showNotice(R.string.import_no_picker);
         }
     }
 
@@ -364,13 +410,12 @@ public final class MainActivity extends Activity {
                 ClipData clip = event.getClipData();
                 Uri uri = clip != null && clip.getItemCount() == 1 ? clip.getItemAt(0).getUri() : null;
                 if (uri == null || !"content".equals(uri.getScheme())) {
-                    importMessage(useRussian() ? "Перетащите один ZIP-архив" : "Drop one ZIP file at a time.");
+                    showNotice(R.string.import_one_zip);
                     return false;
                 }
                 DragAndDropPermissions grant = requestDragAndDropPermissions(event);
                 if (grant == null) {
-                    importMessage(useRussian() ? "Нет доступа к архиву. Выберите его через Ctrl+O."
-                            : "Cannot read the archive. Select it with Ctrl+O.");
+                    showNotice(R.string.import_no_access);
                     return false;
                 }
                 importZip(uri, grant);
@@ -431,19 +476,13 @@ public final class MainActivity extends Activity {
             String server = data.getString("origin");
             if (!RemotePolicy.valid(server) || ("connect".equals(op) && server.equals(origin))) {
                 result.cancel();
-                importMessage(useRussian() ? "Укажите HTTPS-адрес без пути или SSH-туннель http://127.0.0.1:порт."
-                        : "Enter an HTTPS origin or an SSH tunnel at http://127.0.0.1:port.");
+                showNotice(R.string.remote_invalid);
                 return;
             }
-            AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> result.cancel())
-                    .setOnCancelListener(d -> result.cancel());
             if ("forget".equals(op)) {
-                dialog.setTitle(useRussian() ? "Забыть сервер?" : "Forget server?")
-                        .setMessage(server + "\n\n" + (useRussian()
-                                ? "Приложение удалит подключение и остановит проверки этого сервера. Чтобы отозвать токен, удалите его на самом сервере."
-                                : "Remove this connection and stop monitoring it. To revoke the token, delete it on the server too."))
-                        .setPositiveButton(useRussian() ? "Забыть" : "Forget", (d, w) -> runRemote("forget", server, "", "", "", false, result)).show();
+                showChoice(R.string.remote_forget, server + "\n\n" + getString(R.string.remote_forget_message), result::cancel,
+                        new Choice(R.string.remote_forget_action, () -> runRemote("forget", server, "", "", "", false, result)),
+                        new Choice(android.R.string.cancel, result::cancel));
                 return;
             }
             if (!"connect".equals(op)) { result.cancel(); return; }
@@ -452,16 +491,13 @@ public final class MainActivity extends Activity {
                 runRemote("connect", server, name, token, route, false, result);
                 return;
             }
-            dialog.setTitle(useRussian() ? "Подключиться к серверу?" : "Connect to server?")
-                    .setMessage(server + "\n\n" + (useRussian() ? "Сервер получит токен, сообщения и вложения."
-                            : "This server will receive your token, messages and attachments."));
-            if (route.isEmpty() && "device".equals(processStorage)) {
-                dialog.setNeutralButton(useRussian() ? "Запомнить" : "Remember", (d, w) ->
-                        runRemote("connect", server, name, token, route, true, result));
-            }
-            String label = route.isEmpty() ? (useRussian() ? "На сеанс" : "Session only")
-                    : (useRussian() ? "Подключиться" : "Connect");
-            dialog.setPositiveButton(label, (d, w) -> runRemote("connect", server, name, token, route, false, result)).show();
+            Choice connect = new Choice(route.isEmpty() ? R.string.session_only : R.string.remote_connect_action,
+                    () -> runRemote("connect", server, name, token, route, false, result));
+            Choice remember = route.isEmpty() && "device".equals(processStorage)
+                    ? new Choice(R.string.remote_remember, () -> runRemote("connect", server, name, token, route, true, result))
+                    : null;
+            showChoice(R.string.remote_connect, server + "\n\n" + getString(R.string.remote_connect_message),
+                    result::cancel, connect, remember, new Choice(android.R.string.cancel, result::cancel));
         } catch (Exception invalid) {
             result.cancel();
         }
@@ -490,8 +526,7 @@ public final class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     if ("forget".equals(action)) result.confirm("incomplete");
                     else result.cancel();
-                    if (!activityDestroyed) importMessage(useRussian() ? "Не удалось обновить подключение. Проверьте хранилище и токен."
-                            : "Could not update this connection. Check storage and the server token.");
+                    showNotice(R.string.remote_failed);
                 });
             }
         });
@@ -556,10 +591,31 @@ public final class MainActivity extends Activity {
             }
 
             @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) {
-                    showMessage("Could not load Coddy. Please restart the app.");
+            public void onPageCommitVisible(WebView view, String url) {
+                if (view == webView && !pageFailed && isAllowed(Uri.parse(url))) {
+                    pageCommitted = true;
+                    maybeAskNotifications();
                 }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                pageFailure(view, request, AndroidRecovery.Code.WEBVIEW_PAGE);
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse error) {
+                pageFailure(view, request, AndroidRecovery.Code.WEBVIEW_HTTP);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view != webView) return true; // Already released.
+                releaseWebView(true);
+                // A new view would lose this tab's target receipt, even during a failed restore.
+                showRecovery(AndroidRecovery.Code.WEBVIEW_RENDERER, R.string.recovery_renderer,
+                        null, new Choice(R.string.recovery_close, MainActivity.this::finish));
+                return true;
             }
         });
         view.setWebChromeClient(new WebChromeClient() {
@@ -607,6 +663,12 @@ public final class MainActivity extends Activity {
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         return forbiddenResponse();
                     }
+
+                    @Override
+                    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        closePopup.run();
+                        return true;
+                    }
                 });
                 WebView.WebViewTransport transport = (WebView.WebViewTransport) result.obj;
                 transport.setWebView(popup);
@@ -641,9 +703,9 @@ public final class MainActivity extends Activity {
             if (externalPromptShowing) return;
             externalPromptShowing = true;
             AlertDialog confirmation = new AlertDialog.Builder(this)
-                    .setMessage("Open this link in your browser?\n\n" + url)
+                    .setMessage(getString(R.string.external_confirm, url))
                     .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton("Open", (dialog, which) -> launchExternal(url))
+                    .setPositiveButton(R.string.external_open, (dialog, which) -> launchExternal(url))
                     .create();
             confirmation.setOnDismissListener(dialog -> externalPromptShowing = false);
             confirmation.show();
@@ -659,8 +721,7 @@ public final class MainActivity extends Activity {
             intent.setSelector(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER));
             startActivity(intent);
         } catch (ActivityNotFoundException unavailable) {
-            new AlertDialog.Builder(this).setMessage("No browser is available to open this link.")
-                    .setPositiveButton(android.R.string.ok, null).show();
+            showNotice(R.string.external_no_browser);
         }
     }
 
@@ -669,29 +730,150 @@ public final class MainActivity extends Activity {
                 Collections.<String, String>emptyMap(), new ByteArrayInputStream(new byte[0]));
     }
 
-    private void showError(final String message) {
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (!activityDestroyed) showMessage(message);
-            }
-        });
+    private String initialPage() {
+        return origin + (useRussian() ? "/?lang=ru" : "/?lang=en");
     }
 
-    private void showMessage(String message) {
-        container.removeAllViews();
+    private void pageFailure(WebView view, WebResourceRequest request, AndroidRecovery.Code code) {
+        if (view != webView || !request.isForMainFrame() || !isAllowed(request.getUrl())) return;
+        pageFailed = true;
+        String page = request.getUrl().toString();
+        // Retry only document GETs, never a form or a chat submission.
+        Runnable retry = "GET".equals(request.getMethod()) ? () -> loadPage(page) : null;
+        showRecovery(code, retry == null ? R.string.recovery_page_no_retry : R.string.recovery_page,
+                retry, retry == null ? new Choice(R.string.recovery_close, this::finish) : null);
+    }
+
+    private void showStarting() {
+        LinearLayout content = verticalPanel();
+        content.addView(heading(R.string.startup_title));
+        showStatus(content);
+    }
+
+    private void showRecovery(AndroidRecovery.Code code, int message, Runnable retry, Choice alternative) {
+        if (activityDestroyed || isFinishing()) return;
+        starting = false;
+        LinearLayout content = verticalPanel();
+        TextView title = heading(R.string.recovery_title);
+        content.addView(title);
+        content.addView(body(getString(message)));
+        if (retry != null) content.addView(actionButton(R.string.recovery_retry, retry));
+        content.addView(actionButton(R.string.recovery_details, () -> previewDetails(code)));
+        if (alternative != null) content.addView(actionButton(alternative.label, alternative.action));
+        if (Build.VERSION.SDK_INT >= 28) content.setAccessibilityPaneTitle(getText(R.string.recovery_title));
+        title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        showStatus(content);
+    }
+
+    private void clearStatus() {
+        if (statusView != null) container.removeView(statusView);
+        statusView = null;
+    }
+
+    private void showStatus(LinearLayout content) {
+        clearStatus();
+        if (webView != null) webView.setVisibility(View.GONE);
+        if (importBar != null) importBar.setVisibility(View.GONE);
+        statusView = scroll(content);
+        container.addView(statusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+    }
+
+    private static final class Choice {
+        final int label;
+        final Runnable action;
+
+        Choice(int label, Runnable action) {
+            this.label = label;
+            this.action = action;
+        }
+    }
+
+    private void showChoice(int title, CharSequence message, Runnable cancel, Choice... choices) {
+        LinearLayout content = verticalPanel();
+        content.addView(body(message));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(scroll(content)).create();
+        if (cancel != null) dialog.setOnCancelListener(d -> cancel.run());
+        for (Choice choice : choices) {
+            if (choice == null) continue;
+            content.addView(actionButton(choice.label, () -> {
+                dialog.dismiss();
+                if (choice.action != null) choice.action.run();
+            }));
+        }
+        dialog.show();
+    }
+
+    private LinearLayout verticalPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(20);
+        panel.setPadding(padding, padding, padding, padding);
+        return panel;
+    }
+
+    private ScrollView scroll(LinearLayout content) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        return scroll;
+    }
+
+    private TextView body(CharSequence message) {
         TextView text = new TextView(this);
         text.setTextColor(Color.WHITE);
         text.setTextSize(16);
-        text.setPadding(32, 32, 32, 32);
         text.setText(message);
-        container.addView(text);
+        text.setPadding(0, 0, 0, dp(12));
+        return text;
     }
+
+    private TextView heading(int label) {
+        TextView text = body(getText(label));
+        text.setTextSize(22);
+        if (Build.VERSION.SDK_INT >= 28) text.setAccessibilityHeading(true);
+        return text;
+    }
+
+    private Button actionButton(int label, Runnable action) {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setMinHeight(dp(48));
+        button.setText(label);
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private void previewDetails(AndroidRecovery.Code code) {
+        String appVersion = null;
+        String webViewVersion = null;
+        try { appVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (PackageManager.NameNotFoundException unavailable) { /* Keep unavailable versions unknown. */ }
+        try {
+            PackageInfo provider = WebView.getCurrentWebViewPackage();
+            if (provider != null) webViewVersion = provider.versionName;
+        } catch (RuntimeException | LinkageError unavailable) { /* WebView itself can be missing. */ }
+        String report = AndroidRecovery.report(getString(R.string.details_report), getString(R.string.details_unknown),
+                code, appVersion, BuildOptions.AGENT_REVISION, Build.VERSION.RELEASE, Build.VERSION.SDK_INT, webViewVersion);
+        showChoice(R.string.details_title, getString(R.string.details_message) + "\n\n" + report, null,
+                new Choice(android.R.string.cancel, null), new Choice(R.string.details_share, () -> shareDetails(report)));
+    }
+
+    private void shareDetails(String report) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report);
+        try { startActivity(Intent.createChooser(send, getText(R.string.details_share))); }
+        catch (ActivityNotFoundException unavailable) { showNotice(R.string.details_unavailable); }
+    }
+
+    @Override public void onBackPressed() { leaveActivity(); }
+
+    private void leaveActivity() { moveTaskToBack(true); }
 
     @Override protected void onResume() {
         super.onResume();
         visible = true;
         if (coreStarted) { mainHandler.removeCallbacks(statusPoll); mainHandler.post(statusPoll); }
+        if (pageCommitted && !pageFailed && statusView == null) maybeAskNotifications();
     }
 
     @Override protected void onPause() {
@@ -706,9 +888,14 @@ public final class MainActivity extends Activity {
         importZip(data.getData(), null);
     }
 
-    private void importMessage(String message) {
-        if (!activityDestroyed) new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show();
+    private void showNotice(int message) { showNotice(getText(message)); }
+
+    private void showNotice(CharSequence message) {
+        if (!activityDestroyed && !isFinishing())
+            new AlertDialog.Builder(this).setMessage(message).setPositiveButton(android.R.string.ok, null).show();
     }
+
+    private static final class ArchiveTooLarge extends java.io.IOException {}
 
     private void importZip(Uri uri, DragAndDropPermissions grant) {
         worker.execute(() -> {
@@ -724,23 +911,27 @@ public final class MainActivity extends Activity {
                     int count;
                     while ((count = input.read(buffer)) != -1) {
                         total += count;
-                        if (total > MAX_IMPORT) throw new java.io.IOException("ZIP exceeds 20 MiB");
+                        if (total > MAX_IMPORT) throw new ArchiveTooLarge();
                         output.write(buffer, 0, count);
                     }
                 }
                 byte[] result = CoddyNative.call(root.getAbsolutePath().getBytes(StandardCharsets.UTF_8), "{\"op\":\"import\"}".getBytes(StandardCharsets.UTF_8));
                 JSONObject json = new JSONObject(new String(result, StandardCharsets.UTF_8));
-                if (json.has("error")) throw new java.io.IOException(json.getString("error"));
+                if (json.has("error")) throw new java.io.IOException("Rejected import");
                 String folder = json.getString("folder");
                 if (!folder.matches("import-[A-Za-z0-9._-]+")) throw new java.io.IOException("Invalid import response");
-                message = "Imported to project/" + folder;
-            } catch (Exception e) { message = "Import failed: " + (e.getMessage() == null ? "unknown error" : e.getMessage()); }
+                message = getString(R.string.import_success, folder);
+            } catch (ArchiveTooLarge tooLarge) {
+                message = getString(R.string.import_too_large);
+            } catch (Exception | LinkageError unavailable) {
+                message = getString(R.string.import_failed);
+            }
             finally {
                 if (grant != null) grant.release();
                 if (file != null && file.exists() && !file.delete()) file.deleteOnExit();
             }
             final String result = message;
-            mainHandler.post(() -> importMessage(result));
+            mainHandler.post(() -> showNotice(result));
         });
     }
 
@@ -750,18 +941,27 @@ public final class MainActivity extends Activity {
         mainHandler.removeCallbacks(statusPoll);
         if (ownedRemote != null && ownedRemote == RemoteAttention.current()) setAttentionSource(null, null);
         if (!RuntimeConfig.smoke()) lifecycle.execute(() -> {
+            if (origin == null) return;
             try { RemoteVault.call(this, owner, "detach", "", "", "", "", false); }
-            catch (Exception unavailable) { android.util.Log.w("Coddy", "Could not detach the closed activity"); }
+            catch (Exception | LinkageError unavailable) { android.util.Log.w("Coddy", "Could not detach the closed activity"); }
         });
         worker.shutdown();
+        releaseWebView(false);
+        super.onDestroy();
+    }
+
+    private void releaseWebView(boolean rendererGone) {
+        if (importBar != null) {
+            container.removeView(importBar);
+            importBar = null;
+        }
         WebView view = webView;
         webView = null;
         if (view != null) {
-            view.stopLoading();
+            if (!rendererGone) view.stopLoading();
             ViewParent parent = view.getParent();
             if (parent instanceof ViewGroup) ((ViewGroup) parent).removeView(view);
             view.destroy();
         }
-        super.onDestroy();
     }
 }
