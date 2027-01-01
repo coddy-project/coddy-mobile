@@ -45,7 +45,13 @@ Use a disposable emulator and a stock debug build. Run `OUT_DIR=$PWD/build/devic
 
 ### Android provider consent
 
-Build the stock core with `./build-core.sh android`, package it with `./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Grant notification permission to avoid the system prompt. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, selects device storage, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
+Build the stock core with `./build-core.sh android`, package it with `./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, selects device storage, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
+
+### Android monitoring
+
+On a disposable English API 33+ emulator with a fresh stock APK and no notification grant, run `python3 -B tests/android_monitoring.py emulator-5676` with the actual serial. It chooses **Session only** and checks that the provider consent screen opens without a notification prompt. Then open a long synthetic turn, local or on a confirmed remote. Keep Coddy visible, with the turn active for the whole test. Append `--active deny` to exercise the system refusal and check that the service stays off. Dismiss the explanation. With a fresh grant prompt, `--active allow` grants permission, verifies foreground promotion, stops monitoring in the app and checks that it stays off. With notifications enabled, use `--active stop` for the in-app button or `--active notification` for the system notification. The latter presses Home and opens the shade. Expand the Coddy card if Android collapsed it. It checks the stock Android 16 System UI layout and returns to the running turn. These flags operate the UI on the named emulator.
+
+Run `python3 -B -m unittest discover -s tests -p 'test_*.py'` for the offline transport and ownership tests. Use the [review checklist](play-review.md#foreground-service-declaration) for the remaining device checks.
 
 ### Android smoke test
 

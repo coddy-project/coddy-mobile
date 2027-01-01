@@ -26,9 +26,11 @@ public final class RemoteAttentionTest {
         AtomicReference<String> cookie = new AtomicReference<>();
         AtomicInteger status = new AtomicInteger(200);
         AtomicInteger redirected = new AtomicInteger();
+        AtomicInteger polls = new AtomicInteger();
         CountDownLatch requested = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         server.createContext("/coddy/attention", exchange -> {
+            polls.incrementAndGet();
             auth.set(exchange.getRequestHeaders().getFirst("Authorization"));
             cookie.set(exchange.getRequestHeaders().getFirst("Cookie"));
             byte[] data = body.getBytes(StandardCharsets.UTF_8);
@@ -62,8 +64,15 @@ public final class RemoteAttentionTest {
             CookieHandler.setDefault(null);
             status.set(302);
             check(RemoteAttention.fetch(source) == null && redirected.get() == 0, "no redirects");
+            status.set(503);
+            check(RemoteAttention.fetch(source) == null, "temporary outage is not terminal");
             status.set(404);
-            check(RemoteAttention.fetch(source) == null, "old agent is unavailable, not terminal");
+            try {
+                RemoteAttention.fetch(source);
+                throw new AssertionError("old agent must be distinguishable from a temporary outage");
+            } catch (UnsupportedOperationException expected) {
+                check(expected.getMessage() == null, "do not surface server text");
+            }
             status.set(202);
             FutureTask<String> pending = new FutureTask<>(() -> RemoteAttention.fetch(source));
             new Thread(pending).start();
@@ -74,7 +83,9 @@ public final class RemoteAttentionTest {
             check(source != replacement && RemoteAttention.current() == replacement && RemoteAttention.fetch(source) == null,
                 "replacement invalidates stale requests");
             RemoteAttention.select(null, null);
+            int disconnected = polls.get();
             check(RemoteAttention.current().origin == null && RemoteAttention.fetch(replacement) == null, "disconnect invalidates requests");
+            check(polls.get() == disconnected, "no more traffic to a disconnected agent");
         } finally {
             release.countDown();
             CookieHandler.setDefault(original);

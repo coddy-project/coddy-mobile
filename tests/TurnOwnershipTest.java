@@ -56,5 +56,49 @@ public final class TurnOwnershipTest {
         check(fresh.claim() == waiting && "permission".equals(fresh.record(4, "permission", true)),
                 "the first live prompt is sent even at the foreground baseline revision");
         check(RemoteAttention.select(null, null).monitoring != replacement.monitoring, "disconnect invalidates source-scoped state");
+        TurnOwnership invalid = new TurnOwnership();
+        invalid.request(0, 1, invalid.idleGeneration());
+        check(invalid.record(2, "done", true) == null, "an active turn cannot announce completion");
+        check(invalid.record(3, "error", true) == null, "an active turn cannot announce failure");
+        check(invalid.record(4, "idle", false) == null, "withdrawal or a cleared prompt is not success");
+        TurnOwnership control = new TurnOwnership();
+        long observed = control.idleGeneration();
+        TurnOwnership.Approval earlier = new TurnOwnership.Approval(control, 4, 1);
+        check(earlier.confirm() && earlier.grant(), "start verifying a previous confirmation");
+        TurnOwnership.Lease watched = control.request(10, 4, observed);
+        check(control.claim() == watched && control.stop(watched.id), "stop only the selected monitor");
+        check(!control.owns(watched) && control.claim() == null, "stopped service cannot publish late results");
+        check(!earlier.matches(control, 4, 50), "another watch invalidates earlier consent even at the same revision");
+        check(control.idleGeneration() != observed && control.request(80, 4, observed) == null,
+                "an outstanding read cannot act on a stopped watch");
+        TurnOwnership.Lease resumed = control.request(100, 5, control.idleGeneration());
+        check(resumed.deadline == watched.deadline, "manual restart cannot extend the window");
+        check(!control.stop(watched.id) && control.owns(resumed), "stale notification cannot stop a later monitor");
+        check(!new TurnOwnership().stop(resumed.id), "process recreation cannot recover a monitor");
+        check(!control.stop(resumed.id) && control.current() == null && control.claim() == null,
+                "revoke a pending start but let Android deliver the foreground command");
+        TurnOwnership.Lease replacementLease = control.request(120, 5, control.idleGeneration());
+        check(control.claim() == replacementLease && !control.stop(resumed.id) && control.owns(replacementLease),
+                "a late action cannot tear down the new service");
+        check(control.stop(replacementLease.id), "a promoted service can be stopped immediately");
+        control.observeInactive();
+        check(control.request(300, 6, observed) == null, "late grant after idle cannot monitor the next turn");
+
+        TurnOwnership.Approval dialog = new TurnOwnership.Approval(control, 6, 90);
+        dialog.pause();
+        check(!dialog.confirm() && !dialog.grant(), "a paused confirmation cannot be accepted on return");
+        TurnOwnership.Approval approval = new TurnOwnership.Approval(control, 6, 100);
+        check(approval.confirm(), "confirm while visible before the permission pause");
+        approval.pause();
+        check(approval.grant() && approval.matches(control, 6, 200), "system permission dialog can pause the activity");
+        check(!approval.matches(control, 7, 200), "revision change requires fresh confirmation");
+        check(!approval.matches(new TurnOwnership(), 6, 200), "a changed source cannot inherit a grant");
+        check(!approval.matches(control, 6, 60101), "a delayed approval expires");
+        approval.pause();
+        check(!approval.matches(control, 6, 300) && !approval.grant(), "leaving during verification prevents a delayed start");
+        TurnOwnership.Approval pending = new TurnOwnership.Approval(control, 6, 400);
+        check(pending.confirm() && !pending.matches(control, 6, 405), "permission is required");
+        control.observeInactive();
+        check(pending.grant() && !pending.matches(control, 6, 410), "a new activity window cannot inherit consent");
     }
 }

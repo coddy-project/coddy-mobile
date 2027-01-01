@@ -18,7 +18,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
-import android.os.SystemClock;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.view.Gravity;
@@ -74,54 +73,14 @@ public final class MainActivity extends Activity {
     private LinearLayout container;
     private LinearLayout importBar;
     private boolean visible;
-    private boolean coreStarted;
+    private TurnMonitor monitor;
     private boolean starting;
     private View statusView;
-    private boolean pageCommitted;
-    private boolean pageFailed;
     // Activity recreation must not change a running process's storage policy.
     private static volatile String processStorage;
     private static final ExecutorService lifecycle = Executors.newSingleThreadExecutor();
     private final String owner = java.util.UUID.randomUUID().toString();
-    private boolean statusPending;
     private RemoteAttention.Source ownedRemote;
-    private final Runnable statusPoll = new Runnable() {
-        @Override public void run() {
-            if (!visible || !coreStarted || activityDestroyed || statusPending) return;
-            RemoteAttention.Source source = RemoteAttention.current();
-            long generation = source.monitoring.idleGeneration();
-            statusPending = true;
-            worker.execute(() -> {
-                TurnStatus status = null;
-                try { status = TurnStatus.read(MainActivity.this, source); }
-                catch (Exception unavailable) { /* Retry without acting on an invalid snapshot. */ }
-                final TurnStatus snapshot = status;
-                mainHandler.post(() -> applyStatus(source, generation, snapshot));
-            });
-        }
-    };
-
-    private void applyStatus(RemoteAttention.Source source, long generation, TurnStatus snapshot) {
-        statusPending = false;
-        if (!visible || activityDestroyed) return;
-        if (source != RemoteAttention.current()) {
-            mainHandler.post(statusPoll);
-            return;
-        }
-        if (snapshot != null && generation == source.monitoring.idleGeneration()) {
-            snapshot.updateLocalWidget(this);
-            if (snapshot.active) {
-                TurnOwnership.Lease lease = source.monitoring.request(SystemClock.elapsedRealtime(), snapshot.revision, generation);
-                if (lease != null) {
-                    try { startForegroundService(new Intent(this, TurnService.class)); }
-                    catch (RuntimeException unavailable) { source.monitoring.release(lease); }
-                }
-            } else {
-                source.monitoring.observeInactive();
-            }
-        }
-        mainHandler.postDelayed(statusPoll, snapshot == null ? 5000 : 2000);
-    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -258,8 +217,6 @@ public final class MainActivity extends Activity {
             mainHandler.post(() -> {
                 if (activityDestroyed || isFinishing()) return;
                 starting = false;
-                coreStarted = true;
-                if (visible) { mainHandler.removeCallbacks(statusPoll); mainHandler.post(statusPoll); }
                 installCookieAndLoad(url, token);
             });
         } catch (JSONException invalid) {
@@ -308,6 +265,8 @@ public final class MainActivity extends Activity {
             configureWebView(webView);
             importBar = createImportBar();
             container.addView(importBar, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            monitor = new TurnMonitor(this, worker);
+            container.addView(monitor.button, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             container.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             loadPage(page);
         } catch (RuntimeException | LinkageError unavailable) {
@@ -318,18 +277,10 @@ public final class MainActivity extends Activity {
 
     private void loadPage(String page) {
         clearStatus();
-        pageFailed = false;
         webView.setVisibility(View.VISIBLE);
+        monitor.setVisible(visible);
         updateInputMode(getResources().getConfiguration());
         webView.loadUrl(page);
-    }
-
-    private void maybeAskNotifications() {
-        if (Build.VERSION.SDK_INT < 33 || !visible
-                || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED
-                || getPreferences(MODE_PRIVATE).getBoolean("notifications-requested", false)) return;
-        getPreferences(MODE_PRIVATE).edit().putBoolean("notifications-requested", true).apply();
-        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 101);
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
@@ -457,10 +408,8 @@ public final class MainActivity extends Activity {
                 ? RemoteAttention.managed(server, token) : RemoteAttention.select(server, token);
         ownedRemote = server == null ? null : source;
         if (previous != source) {
-            TurnService.cancelAlert(this);
-            stopService(new Intent(this, TurnService.class));
-            mainHandler.removeCallbacks(statusPoll);
-            if (visible && !activityDestroyed && !statusPending) mainHandler.post(statusPoll);
+            TurnService.disconnect(this, previous.monitoring);
+            if (monitor != null) monitor.sourceChanged();
         }
     }
 
@@ -588,14 +537,6 @@ public final class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return allowResource(request) ? null : forbiddenResponse();
-            }
-
-            @Override
-            public void onPageCommitVisible(WebView view, String url) {
-                if (view == webView && !pageFailed && isAllowed(Uri.parse(url))) {
-                    pageCommitted = true;
-                    maybeAskNotifications();
-                }
             }
 
             @Override
@@ -736,7 +677,6 @@ public final class MainActivity extends Activity {
 
     private void pageFailure(WebView view, WebResourceRequest request, AndroidRecovery.Code code) {
         if (view != webView || !request.isForMainFrame() || !isAllowed(request.getUrl())) return;
-        pageFailed = true;
         String page = request.getUrl().toString();
         // Retry only document GETs, never a form or a chat submission.
         Runnable retry = "GET".equals(request.getMethod()) ? () -> loadPage(page) : null;
@@ -772,6 +712,10 @@ public final class MainActivity extends Activity {
 
     private void showStatus(LinearLayout content) {
         clearStatus();
+        if (monitor != null) {
+            monitor.setVisible(false);
+            monitor.button.setVisibility(View.GONE);
+        }
         if (webView != null) webView.setVisibility(View.GONE);
         if (importBar != null) importBar.setVisibility(View.GONE);
         statusView = scroll(content);
@@ -872,14 +816,19 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         visible = true;
-        if (coreStarted) { mainHandler.removeCallbacks(statusPoll); mainHandler.post(statusPoll); }
-        if (pageCommitted && !pageFailed && statusView == null) maybeAskNotifications();
+        if (monitor != null && statusView == null) monitor.setVisible(true);
     }
 
     @Override protected void onPause() {
         visible = false;
-        mainHandler.removeCallbacks(statusPoll);
+        if (monitor != null) monitor.setVisible(false);
         super.onPause();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == TurnMonitor.REQUEST_NOTIFICATIONS && monitor != null && !activityDestroyed)
+            monitor.permissionResult(results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED);
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -938,7 +887,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         activityDestroyed = true;
-        mainHandler.removeCallbacks(statusPoll);
+        if (monitor != null) monitor.setVisible(false);
         if (ownedRemote != null && ownedRemote == RemoteAttention.current()) setAttentionSource(null, null);
         if (!RuntimeConfig.smoke()) lifecycle.execute(() -> {
             if (origin == null) return;
@@ -951,6 +900,11 @@ public final class MainActivity extends Activity {
     }
 
     private void releaseWebView(boolean rendererGone) {
+        if (monitor != null) {
+            monitor.setVisible(false);
+            container.removeView(monitor.button);
+            monitor = null;
+        }
         if (importBar != null) {
             container.removeView(importBar);
             importBar = null;

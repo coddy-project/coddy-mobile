@@ -51,11 +51,13 @@ Archives are limited to 20 MiB compressed, 100 MiB extracted, 32 MiB per file, 1
 
 ## Background work and notifications
 
-On Android, the app can post generic notifications for a question, permission request, completed turn, or failed turn. When the app sees an active turn on the selected agent, it can monitor that agent in the background for up to 10 minutes. Allow notifications in Android settings. The app must see the turn while open before background monitoring can start.
+On Android, start a turn and keep the app open until **Monitor in background** appears above the chat. Tap it, choose **Start monitoring** and allow notifications if Android asks. Wait for the ongoing notification before switching apps. If you leave immediately, Android may never see the active turn. If you decline, chat still works. Enable notifications for Coddy and the **Coddy turns** channel in Android settings, then start monitoring again.
 
-Remote monitoring requires a bearer token and an agent that supports `/coddy/attention`. Without a token, the app can forward unauthenticated requests but does not monitor remote turns. Older agents can still be used in the app, but Android won't notify you about their turns. Remote polling sends the bearer token only to the approved origin and reads an attention status without conversation text or session IDs. The native monitor requests the current token for each poll and stops following the old agent when you disconnect or switch servers.
+The watch covers activity across the selected agent, including other chats. It can notify you of a question, a permission request, completion, or failure or cancellation. Open the chat to respond. Notifications contain no conversation text. **Stop monitoring** in the notification or above the chat ends the watch. To cancel work, use **Stop** in the chat.
 
-Do not rely on work completing or notifications arriving after the app leaves the foreground. Platform behavior depends on the build and operating system. Reopen the app to check the conversation.
+A watch lasts up to 10 minutes from its first start. Stopping and restarting it during the same observed activity does not reset that limit. Loss of contact, switching servers or Android ending the process can interrupt it sooner. If Android recreates the activity, reconnect to the remote agent before starting a new watch. Short events can fall between polls. The app cannot wake a terminated process, replay missed alerts or guarantee that local work continues.
+
+For remote alerts, connect with a bearer token to an agent that supports `/coddy/attention`. Older agents and connections without a token can still support chat. Tap the status above the chat for details and choose **Check again** after fixing the connection. Android sends the token only to the approved origin and stops polling it on disconnect or a server change.
 
 ## Home screen
 
@@ -67,6 +69,6 @@ The launcher uses the Coddy ring. On Android the launcher applies its own shape.
 
 ## Status widgets
 
-The app has Android and optional iOS status widgets. Their snapshots can become stale; they do not run an independent agent. Verify widget behavior on the build and device in use.
+The app has Android and optional iOS status widgets. Android shows the last local snapshot and its sample time, even while connected to a remote. Both widgets can become stale; they do not run an independent agent. Verify widget behavior on the build and device in use.
 
 See the [Android guide](../android/README.md), [iOS guide](../ios/README.md), and [build instructions](build.md) for platform setup and testing.

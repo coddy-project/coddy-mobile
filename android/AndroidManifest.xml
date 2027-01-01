@@ -29,8 +29,9 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/status_widget_info" />
         </receiver>
+        <receiver android:name=".TurnService$Stop" android:exported="false" />
         <service android:name=".TurnService" android:exported="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User initiated Coddy turn monitoring" />
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User starts a visible, stoppable watch for decisions and completion on the selected agent for up to ten minutes" />
         </service>
         <activity android:name=".IssueActivity" android:exported="false" android:process=":github"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
