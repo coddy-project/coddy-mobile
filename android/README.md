@@ -73,6 +73,10 @@ copies the returned bytes into a Java byte array, and only then releases the ret
 
 The JNI shim is linked with `-Wl,-z,max-page-size=16384`. Both `libcoddy.so` inputs and `libcoddy_jni.so` are checked for ELF `LOAD` alignment of at least 16 KiB. APK native libraries are stored uncompressed, `android:extractNativeLibs="false"` is set, and the APK is processed with `zipalign -P 16` before signing. Set `REQUIRE_16K=0` only for a diagnostic build with a noncompliant input library.
 
+## ZIP transfer
+
+The stock app shows **Import ZIP** on phones and larger screens. **Ctrl+O** opens the same PWA dialog; a ZIP dropped on the bar preselects the file without uploading. The PWA shows the owner before upload. Its ZIP-only input uses Android's scoped document picker. Exports use the system create-document picker and resolve after the copy completes. See [ZIP transfer](../docs/usage.md#import-or-save-a-zip).
+
 ## Prototype host features
 
 The prototype host has ZIP import, status polling and notification code. These are not a guarantee of corresponding stock Android behavior. Test the actual profile and device before relying on any platform integration.

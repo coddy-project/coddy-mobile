@@ -36,8 +36,15 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
     private var ready = false
     private var popup: WKWebView?
     private var popupDelegate: PopupDelegate?
-    private var pendingImports: [URL] = []
+    private var pendingImport: URL?
+    private var archiveOpenInFlight = false
+    private var pendingArchiveAlert: String?
+    private var exportFinishing = false
     private var pendingPicker = false
+    private var archivePageReady = false
+    private var exportPicker: UIDocumentPickerViewController?
+    private var exportID: String?
+    private var exportDirectory: URL?
     private var statusTimer: Timer?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var backgrounded = false
@@ -76,6 +83,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        showArchiveAlertIfPossible()
         if pendingPicker { showImportPicker() }
     }
 
@@ -122,6 +130,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
 
     func enterForeground() {
         backgrounded = false
+        showArchiveAlertIfPossible()
         endBackgroundTask()
         pollStatus()
     }
@@ -180,8 +189,20 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         }
     }
 
-    func openImport(_ url: URL, completion: ((Result<String, Error>) -> Void)? = nil) {
-        guard ready else { pendingImports.append(url); return }
+    func openImport(_ url: URL) {
+        guard pendingImport == nil, !archiveOpenInFlight else {
+            archiveAlert("Another ZIP is already being opened.", "Другой ZIP уже открывается.")
+            return
+        }
+        guard canDispatchArchive else { pendingImport = url; return }
+        archiveOpenInFlight = true
+        stageOpenArchive(url)
+    }
+
+    #if targetEnvironment(simulator)
+    // Only the smoke harness's fixed app-private fixture uses the legacy call.
+    private func importSmokeFixture(completion: @escaping (Result<String, Error>) -> Void) {
+        let url = URL(fileURLWithPath: rootPath).deletingLastPathComponent().appendingPathComponent("coddy-smoke-fixture.zip")
         queue.async { [weak self] in
             guard let self = self else { return }
             let access = url.startAccessingSecurityScopedResource()
@@ -210,17 +231,17 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
                     throw NSError(domain: "CoddyImport", code: 1, userInfo: [NSLocalizedDescriptionKey: result.error ?? "Import failed"])
                 }
                 DispatchQueue.main.async {
-                    if let completion = completion { completion(.success(folder)) }
-                    else { self.alert("Import complete", "Project folder: \(folder)") }
+                    completion(.success(folder))
                 }
             } catch {
                 DispatchQueue.main.async {
-                    if let completion = completion { completion(.failure(error)) }
-                    else { self.alert("Import failed", error.localizedDescription) }
+                    completion(.failure(error))
                 }
             }
         }
     }
+
+    #endif
 
     private enum ImportError: LocalizedError {
         case invalidFile, tooLarge, copyFailed
@@ -233,16 +254,183 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         }
     }
 
+    private var canDispatchArchive: Bool {
+        ready && archivePageReady && webView != nil && isAllowed(webView.url)
+    }
+
     func showImportPicker() {
-        guard ready, viewIfLoaded?.window != nil else { pendingPicker = true; return }
+        guard canDispatchArchive, viewIfLoaded?.window != nil else { pendingPicker = true; return }
         pendingPicker = false
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip], asCopy: false)
-        picker.delegate = self
-        present(picker, animated: true)
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('coddy:import-zip',{cancelable:true}))") { [weak self] value, error in
+            if error == nil, let unhandled = value as? Bool {
+                if unhandled {
+                    self?.archiveAlert("ZIP import is unavailable in this Coddy build.", "Импорт ZIP недоступен в этой сборке Coddy.")
+                }
+            } else {
+                self?.archiveDispatchFailed()
+            }
+        }
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        if let url = urls.first { openImport(url) }
+        guard controller === exportPicker, let id = exportID else { return }
+        finishExport(urls.isEmpty ? "cancelled" : "saved", id: id, picker: controller)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        guard controller === exportPicker, let id = exportID else { return }
+        finishExport("cancelled", id: id, picker: controller)
+    }
+
+    private var archiveDirectory: URL {
+        URL(fileURLWithPath: rootPath, isDirectory: true).appendingPathComponent("archive-transfer", isDirectory: true)
+    }
+
+    private func stageOpenArchive(_ url: URL) {
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let directory = archiveDirectory
+        let destination = directory.appendingPathComponent(id + ".drop")
+        queue.async { [weak self] in
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            do {
+                guard url.pathExtension.lowercased() == "zip" else { throw ImportError.invalidFile }
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let input = try FileHandle(forReadingFrom: url)
+                defer { try? input.close() }
+                guard FileManager.default.createFile(atPath: destination.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+                    throw ImportError.copyFailed
+                }
+                let output = try FileHandle(forWritingTo: destination)
+                defer { try? output.close() }
+                var size = 0
+                while let data = try input.read(upToCount: 65536), !data.isEmpty {
+                    size += data.count
+                    guard size <= 20 * 1024 * 1024 else { throw ImportError.tooLarge }
+                    try output.write(contentsOf: data)
+                }
+                try output.close()
+                DispatchQueue.main.async { [weak self] in
+                    let detail: [String: String] = ["id": id, "filename": url.lastPathComponent]
+                    guard let self = self else {
+                        try? FileManager.default.removeItem(at: destination)
+                        return
+                    }
+                    guard self.canDispatchArchive,
+                          let data = try? JSONSerialization.data(withJSONObject: detail),
+                          let json = String(data: data, encoding: .utf8) else {
+                        self.archiveOpenInFlight = false
+                        try? FileManager.default.removeItem(at: destination)
+                        self.archiveDispatchFailed()
+                        return
+                    }
+                    self.webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('coddy:import-zip-file',{cancelable:true,detail:\(json)}))") { [weak self] value, error in
+                        self?.archiveOpenInFlight = false
+                        if error == nil, let unhandled = value as? Bool, !unhandled {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 60) { try? FileManager.default.removeItem(at: destination) }
+                        } else {
+                            try? FileManager.default.removeItem(at: destination)
+                            if error == nil, (value as? Bool) == true {
+                                self?.archiveAlert("ZIP import is unavailable in this Coddy build.", "Импорт ZIP недоступен в этой сборке Coddy.")
+                            } else {
+                                self?.archiveDispatchFailed()
+                            }
+                        }
+                    }
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                DispatchQueue.main.async { [weak self] in
+                    self?.archiveOpenInFlight = false
+                    self?.archiveAlert("Could not read the ZIP. Choose a ZIP that is at most 20 MiB.", "Не удалось прочитать ZIP. Выберите ZIP размером до 20 МиБ.")
+                }
+            }
+        }
+    }
+
+    func webView(_ view: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard view === webView, frame.isMainFrame, isAllowed(frame.request.url), isAllowed(view.url) else {
+            completionHandler(nil)
+            return
+        }
+        if prompt == "coddy:archive-cancel" {
+            if let id = exportID, defaultText == id, let picker = exportPicker {
+                finishExport("cancelled", id: id, picker: picker)
+            }
+            completionHandler("ok")
+            return
+        }
+        guard prompt == "coddy:archive-save", !backgrounded, exportID == nil, presentedViewController == nil,
+              viewIfLoaded?.window != nil, let text = defaultText, text.utf8.count <= 1024,
+              let data = text.data(using: .utf8),
+              let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
+              let id = request["id"], id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
+              let filename = request["filename"], filename.utf16.count <= 120, !filename.hasPrefix("."),
+              filename.lowercased().hasSuffix(".zip"), !filename.contains("/"), !filename.contains("\\"),
+              filename.rangeOfCharacter(from: .controlCharacters) == nil else {
+            completionHandler(nil)
+            return
+        }
+        let ready = archiveDirectory.appendingPathComponent(id + ".ready")
+        let directory = archiveDirectory.appendingPathComponent(id + ".saving", isDirectory: true)
+        let destination = directory.appendingPathComponent(filename)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.moveItem(at: ready, to: destination)
+            let picker = UIDocumentPickerViewController(forExporting: [destination], asCopy: true)
+            picker.delegate = self
+            exportID = id
+            exportDirectory = directory
+            exportPicker = picker
+            present(picker, animated: true)
+            completionHandler("queued")
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            completionHandler(nil)
+        }
+    }
+
+    private func finishExport(_ status: String, id: String, picker: UIDocumentPickerViewController) {
+        guard exportID == id, picker === exportPicker, !exportFinishing else { return }
+        exportFinishing = true
+        let complete = { [weak self] in
+            guard let self = self, self.exportID == id, self.exportPicker === picker else { return }
+            if let directory = self.exportDirectory { try? FileManager.default.removeItem(at: directory) }
+            self.exportID = nil
+            self.exportDirectory = nil
+            self.exportPicker = nil
+            self.exportFinishing = false
+            if self.webView != nil, self.isAllowed(self.webView.url) {
+                self.webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('coddy:archive-save-result',{detail:{id:'\(id)',status:'\(status)'}}))")
+            }
+            self.showArchiveAlertIfPossible()
+        }
+        if picker.isBeingDismissed, let transition = picker.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { _ in complete() }) {
+            return
+        }
+        if picker.presentingViewController != nil {
+            picker.dismiss(animated: true, completion: complete)
+        } else {
+            complete()
+        }
+    }
+
+    private func archiveDispatchFailed() {
+        archiveAlert("Could not open ZIP import. Try again.", "Не удалось открыть импорт ZIP. Попробуйте ещё раз.")
+    }
+
+    private func archiveAlert(_ english: String, _ russian: String) {
+        pendingArchiveAlert = Locale.preferredLanguages.first?.hasPrefix("ru") == true ? russian : english
+        showArchiveAlertIfPossible()
+    }
+
+    private func showArchiveAlertIfPossible() {
+        guard let message = pendingArchiveAlert, !backgrounded, viewIfLoaded?.window != nil,
+              presentedViewController == nil else { return }
+        pendingArchiveAlert = nil
+        alert("ZIP", message)
     }
 
     private func alert(_ title: String, _ message: String) {
@@ -275,10 +463,6 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pollStatus() }
         pollStatus()
         if backgrounded { enterBackground() }
-        let imports = pendingImports
-        pendingImports.removeAll()
-        imports.forEach { openImport($0) }
-        if pendingPicker { showImportPicker() }
         // The second rule only unblocks the exact local endpoint, including its websocket transport.
         let rules = """
         [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
@@ -416,12 +600,27 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         return popup
     }
 
-    #if targetEnvironment(simulator)
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard ProcessInfo.processInfo.arguments.contains("--coddy-smoke"), smokeTimer == nil else { return }
-        smokeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.smokeStep() }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        archivePageReady = false
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        archivePageReady = isAllowed(webView.url)
+        if archivePageReady {
+            if let url = pendingImport {
+                pendingImport = nil
+                openImport(url)
+            }
+            if pendingPicker { showImportPicker() }
+        }
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--coddy-smoke"), smokeTimer == nil {
+            smokeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.smokeStep() }
+        }
+        #endif
+    }
+
+    #if targetEnvironment(simulator)
     private func smokeStep() {
         guard !smokeInFlight, smokePhase < 3 else { return }
         smokeInFlight = true
@@ -463,8 +662,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
             if self.smokePhase == 3 {
                 self.smokeTimer?.invalidate()
                 self.smokeTimer = nil
-                let fixture = URL(fileURLWithPath: self.rootPath).deletingLastPathComponent().appendingPathComponent("coddy-smoke-fixture.zip")
-                self.openImport(fixture) { result in
+                self.importSmokeFixture { result in
                     do {
                         let folder = try result.get()
                         let imported = URL(fileURLWithPath: self.rootPath).appendingPathComponent("project").appendingPathComponent(folder).appendingPathComponent("smoke.txt")

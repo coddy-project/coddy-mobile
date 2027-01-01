@@ -24,9 +24,12 @@
     <string name="details_message">Review the exact text below before sharing. Nothing is sent unless you choose where to share it.</string>
     <string name="details_share">Share details</string>
     <string name="details_unavailable">No app is available to share these details.</string>
-    <string name="import_action">Import project ZIP</string>
-    <string name="import_shortcut">Import ZIP (Ctrl+O)</string>
-    <string name="import_drop_here">Drop a ZIP file here</string>
+    <string name="import_action">Import ZIP</string>
+    <string name="import_drop_here">Ctrl+O or drop a ZIP here</string>
+    <string name="import_update">Import ZIP requires an updated mobile build.</string>
+    <string name="import_portable">Open this portable archive with Import ZIP in a current version of Coddy.</string>
+    <string name="import_drop_failed">Couldn’t read this ZIP. Check that the file is accessible and no larger than 20 MiB.</string>
+    <string name="import_choose_zip">Choose a ZIP archive.</string>
     <string name="import_no_picker">No file picker is available.</string>
     <string name="import_one_zip">Drop one ZIP file at a time.</string>
     <string name="import_no_access">Couldn’t read the archive. Select it with Ctrl+O.</string>

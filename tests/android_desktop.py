@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('serial')
+parser.add_argument('--prototype', action='store_true', help='Expect the legacy direct picker')
 args = parser.parse_args()
 if not re.fullmatch('emulator-[0-9]+', args.serial):
     parser.error('Use a disposable emulator')
@@ -36,8 +37,12 @@ def click(node):
 
 
 def cancel_picker():
+    if not args.prototype:
+        click(wait_for(lambda n: n.get('text') == 'Choose ZIP', 'PWA ZIP chooser'))
     wait_for(lambda n: 'documentsui' in n.get('package', ''), 'system document picker')
     shell('input', 'keyevent', 'KEYCODE_BACK')
+    if not args.prototype:
+        shell('input', 'keyevent', 'KEYCODE_ESCAPE')
     wait_for(lambda n: 'desktop-draft' in n.get('text', ''), 'preserved draft')
 
 
@@ -46,6 +51,6 @@ click(wait_for(lambda n: n.get('class') == 'android.widget.EditText', 'composer'
 shell('input', 'text', 'desktop-draft')
 shell('input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_O')
 cancel_picker()
-click(wait_for(lambda n: 'Ctrl+O' in n.get('text', ''), 'ZIP import button'))
+click(wait_for(lambda n: n.get('text') == 'Import ZIP', 'ZIP import button'))
 cancel_picker()
 print('Keyboard and mouse import, cancellation and draft retention OK')

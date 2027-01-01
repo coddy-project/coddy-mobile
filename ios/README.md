@@ -39,7 +39,7 @@ Provider consent and configuration are handled by the stock mobile runtime and i
 
 Allow notifications when prompted to receive task completion, error, permission and question alerts while the app is backgrounded. The host polls the core for status and requests UIKit background time while work is active. iOS controls the available time and may suspend or terminate the app; the background task ends on completion or expiration, so notifications and completion are not guaranteed after suspension.
 
-To import a project, open a ZIP in Files and choose Coddy from the share/open menu, or long-press the Coddy home-screen icon and choose Import ZIP. The selected archive must be at most 20 MiB. The app copies it into its private root as `import.zip` and asks the core to extract it into `project/import-...`; an alert reports the resulting folder or an error. Extraction and archive validation are handled by the core.
+Open a ZIP in Files and choose Coddy, or long-press the Coddy app icon and choose Import ZIP. The first path stages up to 20 MiB locally and opens the same owner confirmation as the shortcut. Choosing a ZIP from that dialog uses the WebKit document input. Project, session and source ZIPs are routed by the selected agent, not unpacked by the iOS shell. The app hands exported ZIPs to Files and reports completion only after the picker confirms the destination. See [ZIP transfer](../docs/usage.md#import-or-save-a-zip).
 
 ## Optional status widget
 

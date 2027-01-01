@@ -14,7 +14,7 @@ For a first chat on Android, select an HTTPS provider, sign in or enter a dispos
 
 The restricted prototype engine, with its fixed provider list and literal API keys, is used only by the Android emulator smoke build.
 
-Prompts and project contents read into context can be sent to a provider. Use test data and review the [mobile privacy policy](https://coddy.dev/privacy/mobile/) and the provider's terms. Imports share a workspace; they are not separate security boundaries. There is no project export. Neither app adds encryption to projects or chats. See [architecture](architecture.md) for profile differences.
+Prompts and project contents read into context can be sent to a provider. Use test data and review the [mobile privacy policy](https://coddy.dev/privacy/mobile/) and the provider's terms. Legacy imports share a workspace. A portable project import creates a new folder, not a separate security boundary. Neither app adds encryption to projects or chats. See [architecture](architecture.md) for profile differences.
 
 <img src="assets/android-start.png" alt="Coddy Mobile start screen on Android" width="260">
 <img src="assets/ios-read.png" alt="Coddy Mobile reading the sample README on iOS" width="260">
@@ -37,17 +37,19 @@ If the app cannot restore an approved connection on reload, choose **Retry conne
 
 If Forget reports a storage error, the app has stopped monitoring the address but may not have removed every record. Reopen the server list after resolving the error. Coddy retries unfinished token deletion when it loads the list. If the server is still listed, choose **Forget server** again. Using **Session only** to replace a remembered connection removes the previously saved token for that manual connection.
 
-## Import a project ZIP
+## Import or save a ZIP
 
-The importer is shared by both platforms. Verify the flow on the build you use.
+Use a mobile build containing the portable archive UI and an agent that supports it. A session ZIP contains chat data, not a checkout. A project ZIP can include chats and sources; plain source ZIPs contain files only. ZIP exports are not encrypted. Check what is included before saving or sharing.
 
-- **Android phones:** long-press the web page, choose **Import project ZIP**, then select a file in the system document picker.
-- **Android desktop and Chromebooks:** click **Import ZIP** or press **Ctrl+O** to open the system picker. You can also drag a single ZIP from a file manager onto the import bar if the file manager grants read access. The shortcut works even when the bar is hidden. In desktop mode the web view keeps its own text selection and context menu.
-- **iOS:** open a ZIP in Files and choose Coddy from the share/open menu, or long-press the Coddy home-screen icon and choose **Import ZIP**.
+The current default stock build uses agent revision `c6b248e5e4553a894a48f429472b210080895fef`, which lacks that UI integration. Its native portable ZIP import and save are unavailable, and an unhandled import displays a missing-core alert. See the [build instructions](build.md) for selecting a compatible merged agent revision.
 
-The host copies the selected ZIP to private storage, asks the core to extract it and reports the resulting folder or an error. Each successful import creates a new `project/import-...` folder. Ask Coddy to list or read that folder; imports do not switch workspaces.
+1. On Android, tap **Import ZIP**. On a keyboard, use **Ctrl+O**. You can also drop one ZIP on the import bar if the file manager grants read access. Long-press still selects text or opens the normal context menu.
+2. On iOS, use **Import ZIP** on the app icon, or open a ZIP in Files and choose Coddy. In the import dialog, **Choose ZIP** uses the system picker.
+3. Check the owner in the dialog before uploading. The owner is the local agent or the approved remote selected for the transfer. Opening the dialog or dropping a file does not send it to the remote agent. Confirm only if the owner is correct, then review the detected archive type and follow the import steps.
 
-Archives are limited to 20 MiB compressed, 100 MiB extracted, 32 MiB per file, 10,000 entries and 512 bytes per path. Hidden paths, `AGENTS.md`, `CLAUDE.md`, `AGENT.md`, `node_modules` and `__MACOSX` are skipped. The importer rejects unsafe paths, symlinks, unsupported entry types and files over 1 MiB whose integer compression ratio exceeds 100. Check the reported error if an archive fails; don't assume skipped files were imported.
+To export, open the relevant project or session export action, check the preview and confirm the export. Choose a destination in Android's document picker or iOS Files. Saving completes after the system handoff succeeds. To share the archive, use the saved file's Share action. If you cancel during a write, storage runs low or the transfer is interrupted, the document provider may leave an incomplete file. Check the destination and retry with a new filename. Coddy does not delete documents from the provider. The native save limit is 256 MiB; import limits depend on the receiving agent. Dropped files and ZIPs opened directly in the iOS shell are capped at 20 MiB.
+
+The Android prototype retains the legacy source-only ZIP import used by its smoke tests. It refuses root `manifest.json` even if malformed. Do not use prototype imports for portable project or session archives.
 
 ## Background work and notifications
 

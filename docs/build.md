@@ -8,6 +8,17 @@ Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Run `./stage.sh -
 
 The default `stock` profile builds both apps from `mobile-core/` and the upstream `cmd/coddy`. Use an agent revision with the `credentials` package, protected remote routes and `sdk/providertransport`. Stock staging rejects revisions without the provider transport SDK. The `prototype` profile applies `mobile.patch` to the older onboarding UI and stages `engine/` as `mobileprobe`. Select a profile with `CODDY_MOBILE_TARGET=stock` or `CODDY_MOBILE_TARGET=prototype`. `SMOKE=1` always selects the prototype. Run `SMOKE=1 ./stage.sh --print-revision` to see its separate pin. An explicit `CODDY_AGENT_SHA` overrides the pin in either profile.
 
+The current stock pin `c6b248e5e4553a894a48f429472b210080895fef` predates the portable ZIP UI integration. Staging this pin, including the SHA resolved by CI, prints a warning and produces a compatibility build: native portable ZIP import and save are unavailable. Android and iOS show an informative missing-core alert when the import event is unhandled. Stock staging rejects a different revision unless it has the import listener and both project and session save hooks. The check is a source compatibility safeguard, not a substitute for testing.
+
+After the agent change is merged into `coddy-agent/main`, fetch that branch and choose the actual merged commit containing the hooks. For example, with the local checkout updated to a compatible main commit:
+
+```bash
+export CODDY_AGENT_SHA=$(git -C "$CODDY_AGENT" rev-parse origin/main)
+SOURCE=$(./stage.sh) && export SOURCE
+```
+
+Verify that commit contains the integration and run the archive regression tests before distribution. Do not use an unmerged PR revision for CI; CI requires the selected agent commit to be reachable from `coddy-agent/main`.
+
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent
 ./build-core.sh test
@@ -101,3 +112,18 @@ The script uninstalls Coddy on the selected simulator. It runs the shared server
 ## Next steps
 
 Read [usage](usage.md) for setup, import and background behavior, and [architecture](architecture.md) for the trust boundaries. Smoke tests do not verify live provider integration or device signing.
+
+### Archive transfer checks
+
+The stock stage runs the JS handoff tests. To run the archive regressions separately from the worktree root:
+
+```sh
+node --test tests/mobile-archive-hook.test.mjs
+go test -race mobile-core/archive_stage.go mobile-core/archive_stage_test.go
+go test engine/import.go engine/import_test.go
+mkdir -p build/zip-picker-test
+javac -d build/zip-picker-test android/src/dev/coddy/mobile/ZipPickerPolicy.java tests/ZipPickerPolicyTest.java
+java -cp build/zip-picker-test dev.coddy.mobile.ZipPickerPolicyTest
+```
+
+On a disposable Android emulator with an integrated stock APK, `python3 tests/android_desktop.py emulator-5554` checks keyboard and mouse import, cancellation and draft retention. Pass `--prototype` for the older direct picker. The stock run requires a core revision with the portable archive PWA dialog.
