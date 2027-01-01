@@ -53,6 +53,7 @@ func stockAPI(t *testing.T, method, path, body string) []byte {
 		t.Fatal(err)
 	}
 	req.AddCookie(&http.Cookie{Name: "coddy_mobile", Value: srv.Token})
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
@@ -97,6 +98,49 @@ func noStockMarker(t *testing.T, root string) {
 	result, err := shell.RunCommandTool().Execute(t.Context(), string(args), &tooling.Env{CWD: root})
 	if err != nil || !strings.Contains(result, "environment-clean") {
 		t.Fatal("agent shell environment check failed")
+	}
+}
+
+func TestMobileStockCapabilities(t *testing.T) {
+	startVault(t, stockRoot(t), "")
+	stockAPI(t, "PUT", "coddy/mobile/consent", `{"accepted":true,"version":4}`)
+	srv := mobileProcess.current
+	for _, crossSite := range []bool{false, true} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"coddy/info", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if crossSite {
+			req.AddCookie(&http.Cookie{Name: "coddy_mobile", Value: srv.Token})
+			req.Header.Set("Sec-Fetch-Site", "cross-site")
+		}
+		res, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("untrusted info request (cross-site=%t): %s", crossSite, res.Status)
+		}
+	}
+	var info struct {
+		Capabilities map[string]string
+	}
+	if err := json.Unmarshal(stockAPI(t, "GET", "coddy/info", ""), &info); err != nil {
+		t.Fatal(err)
+	}
+	c := info.Capabilities
+	if c == nil {
+		if _, err := os.Stat("../../external/httpserver/node_capabilities.go"); !os.IsNotExist(err) {
+			t.Fatalf("capability-enabled build omitted its snapshot (source check: %v)", err)
+		}
+		t.Skip("legacy agent revision predates capability discovery")
+	}
+	if c["hostCredentials"] != "available" || c["remoteForward"] != "available" {
+		t.Fatalf("authenticated WebView: %v", c)
+	}
+	if mobileStrictProviderTransport && (c["acp"] != "policy" || c["cursor"] != "policy" || c["pi"] != "policy") {
+		t.Fatalf("stock Android provider policy: %v", c)
 	}
 }
 

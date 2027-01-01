@@ -322,15 +322,45 @@ test("vault merges remembered remotes but only probes the active approved route"
   vi.resetModules();
   const restored = await import("./ui/env/remoteEnv");
   restored.installRemoteFetchShim();
+  fetcher.mockClear();
+  await expect(fetch("/v1/responses", { method: "POST", body: "private draft" })).rejects.toThrow();
+  await expect(fetch("/coddy/info")).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(restored.getEnv()).toMatchObject({ mode: "remote", baseUrl: vaultOrigin, token: "", tokenRoute: "" });
+  expect(sessionStorage.getItem("coddy_vault_env")).toContain(vaultRoute);
+  expect(localStorage.getItem("coddy_vault_env")).toBeNull();
+  expect(prompt).toHaveBeenLastCalledWith("coddy:vault", JSON.stringify({ op: "connect", origin: vaultOrigin, name: "Manual", token: "", route: vaultRoute }));
+  fetcher.mockImplementation(async () => Response.json({ accepted: true, state: "accepted", version: 4 }));
+  const { MobilePrivacy: RestoredPrivacy } = await import("./MobilePrivacy");
+  render(<RestoredPrivacy>Local chat</RestoredPrivacy>);
+  await screen.findByRole("button", { name: "Retry connection" });
+  expect(screen.queryByText("Local chat")).toBeNull();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/coddy/mobile/consent"]);
+  prompt.mockReturnValue("ok");
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect remote" }));
   expect(restored.getEnv()).toEqual({ mode: "local" });
   expect(sessionStorage.getItem("coddy_vault_env")).toBeNull();
-  expect(prompt.mock.calls.slice(-2)).toEqual([
-    ["coddy:vault", JSON.stringify({ op: "connect", origin: vaultOrigin, name: "Manual", token: "", route: vaultRoute })],
-    ["coddy:vault", JSON.stringify({ op: "disconnect" })],
-  ]);
-  expect(localStorage.getItem("coddy_vault_env")).toBeNull();
 });
 
+
+test.each(["unreadable", "corrupt"])("vault blocks a send when the session receipt is %s", async (state) => {
+  mockVault(null);
+  const api = vi.fn(async () => Response.json({}));
+  vi.stubGlobal("fetch", api);
+  sessionStorage.setItem("coddy_vault_env", "{");
+  const get = Storage.prototype.getItem;
+  if (state === "unreadable") {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key === "coddy_vault_env") throw new DOMException("Storage unavailable");
+      return get.call(this, key);
+    });
+  }
+  const env = await import("./ui/env/remoteEnv");
+  env.installRemoteFetchShim();
+  await expect(fetch("/v1/responses", { method: "POST" })).rejects.toThrow("Protected remote route unavailable");
+  expect(api).not.toHaveBeenCalled();
+  expect(env.getEnv().mode).toBe("remote");
+});
 
 test("vault Activity recreation without session storage does not restore a remote", async () => {
   const prompt = mockVault(vaultRoute);

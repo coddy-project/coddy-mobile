@@ -61,7 +61,7 @@
    if (cached) return cached;
    let resolved: CoddyEnv = { mode: "local" };
 +  const vault = vaultHost();
-+  let restoring = false;
++  let restoring = vault;
    try {
 -    const raw = localStorage.getItem(STORAGE_KEY);
 +    if (vault) {
@@ -85,22 +85,32 @@
          };
          if (typeof parsed.protectedRoot === "string" && parsed.protectedRoot) {
            remote.protectedRoot = normalizeBase(parsed.protectedRoot);
-@@ -186,13 +227,17 @@
+@@ -186,13 +227,26 @@
          if (typeof parsed.swarmNode === "string" && parsed.swarmNode) {
            remote.swarmNode = parsed.swarmNode;
          }
 -        resolved = remote;
 +        if (!vault) resolved = remote;
-+        else if (remote.tokenRoute) resolved = approveVaultRemote(remote, "") || resolved;
++        else {
++          // Keep the intended target, but never use a route the host did not approve.
++          resolved = { ...remote, tokenRoute: "" };
++          if (remote.tokenRoute) resolved = approveVaultRemote(remote, "") || resolved;
++        }
        }
      }
    } catch {
-     /* fall through to local */
+-    /* fall through to local */
++    /* A vault read error is not proof that the user chose Local. */
    }
 -  cached = resolved;
 +  if (vault) {
++    if (restoring && (resolved.mode === "local" || !resolved.tokenRoute)) {
++      // Preserve the receipt for an explicit retry. A malformed receipt also
++      // blocks API traffic until the user disconnects.
++      cached = resolved.mode === "remote" ? resolved : { mode: "remote", baseUrl: "", token: "", tokenRoute: "" };
++      return cached;
++    }
 +    storeEnv(resolved);
-+    if (restoring && resolved.mode === "local") vaultPrompt({ op: "disconnect" });
 +  } else cached = resolved;
    return resolved;
  }

@@ -137,7 +137,10 @@ KEYSTORE=${DEBUG_KEYSTORE:-$OUT_ROOT/debug.keystore}
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR/classes" "$WORK_DIR/dex" "$WORK_DIR/native" "$WORK_DIR/generated/dev/coddy/mobile" "$OUT_ROOT"
 if [[ $SMOKE == 1 ]]; then smoke_value=true; else smoke_value=false; fi
-printf 'package dev.coddy.mobile; final class BuildOptions { static final boolean SMOKE = %s; }\n' "$smoke_value" > "$WORK_DIR/generated/dev/coddy/mobile/BuildOptions.java"
+agent_revision=${CODDY_AGENT_SHA:-}
+[[ -z $agent_revision || $agent_revision =~ ^[0-9a-f]{40}$ ]] || fail "CODDY_AGENT_SHA must be a full lowercase commit SHA"
+printf 'package dev.coddy.mobile; final class BuildOptions { static final boolean SMOKE = %s; static final String AGENT_REVISION = "%s"; }\n' \
+    "$smoke_value" "$agent_revision" > "$WORK_DIR/generated/dev/coddy/mobile/BuildOptions.java"
 
 printf '%s\n' "[1/6] Compiling resources and linking manifest"
 "$AAPT2" compile --dir "$SCRIPT_DIR/res" -o "$WORK_DIR/resources.zip"
@@ -162,10 +165,11 @@ if [[ $BUILD_FORMAT == aab ]]; then LINK_OPTIONS=(--proto-format); fi
     -o "$WORK_DIR/base.apk" \
     -I "$ANDROID_JAR" \
     --manifest "$LINK_MANIFEST" \
-    -R "$WORK_DIR/resources.zip" \
+    --java "$WORK_DIR/generated" \
     --min-sdk-version "$MIN_API" \
     --target-sdk-version "$TARGET_API" \
-    "${LINK_OPTIONS[@]}"
+    "${LINK_OPTIONS[@]}" \
+    "$WORK_DIR/resources.zip"
 
 printf '%s\n' "[2/6] Compiling Java"
 mapfile -t JAVA_SOURCES < <(find "$SCRIPT_DIR/src" -type f -name '*.java' | LC_ALL=C sort)
@@ -177,7 +181,8 @@ mapfile -t JAVA_SOURCES < <(find "$SCRIPT_DIR/src" -type f -name '*.java' | LC_A
     -classpath "$ANDROID_JAR" \
     -Xlint:-options \
     -d "$WORK_DIR/classes" \
-    "${JAVA_SOURCES[@]}" "$WORK_DIR/generated/dev/coddy/mobile/BuildOptions.java"
+    "${JAVA_SOURCES[@]}" "$WORK_DIR/generated/dev/coddy/mobile/BuildOptions.java" \
+    "$WORK_DIR/generated/dev/coddy/mobile/R.java"
 
 printf '%s\n' "[3/6] Dexing"
 mapfile -t CLASS_FILES < <(find "$WORK_DIR/classes" -type f -name '*.class' | LC_ALL=C sort)

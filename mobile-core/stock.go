@@ -245,7 +245,7 @@ func (s *mobileRuntime) guard(addr string, next http.Handler) http.Handler {
 			http.Error(w, "Provider consent required", 403)
 			return
 		}
-		if s.host != nil && strings.HasPrefix(r.URL.Path, "/coddy/remotes/") {
+		if s.host != nil && (r.URL.Path == "/coddy/info" || strings.HasPrefix(r.URL.Path, "/coddy/remotes/")) {
 			r = httpserver.AuthenticatedHostRequest(r, s.host)
 		}
 		next.ServeHTTP(w, r)
