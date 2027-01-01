@@ -1,0 +1,10 @@
+--- a/cmd/coddy/serve.go
++++ b/cmd/coddy/serve.go
+@@ -440,3 +439,0 @@ func runServeContext
+-	stopForUpdate, drainUpdate := updateShutdown(rt, stop)
+-	defer drainUpdate()
+-	defer startUpdateService(ctx, rt, paths.Home, handoff, stopForUpdate)()
+--- a/external/httpserver/coddy_coddy.go
++++ b/external/httpserver/coddy_coddy.go
+@@ -70,1 +69,0 @@ func (s *Server) registerCoddyRoutes()
+-	s.registerUpdateRoutes()

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/version"
 	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
@@ -43,6 +44,10 @@ func TestMobileStockProviderTransport(t *testing.T) {
 		}
 		return
 	}
+	// The default dev version skips the standalone updater's startup request.
+	version.Version = "1.5.73"
+	// Skip Linux package ownership probes that can outlive this short host test.
+	t.Setenv("container", "mobile-test")
 	root := t.TempDir()
 	for _, key := range []string{"HOME", "TMPDIR", "CODDY_HOME"} {
 		t.Setenv(key, root)
@@ -128,6 +133,7 @@ func TestMobileStockProviderTransport(t *testing.T) {
 	defer untrusted.Close()
 	original := http.DefaultTransport
 	fixture := original.(*http.Transport).Clone()
+	fixture.Proxy = nil // Keep ambient proxies out of the outbound dial check.
 	fixture.TLSClientConfig = &tls.Config{RootCAs: roots}
 	fixture.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		var local string
@@ -138,6 +144,9 @@ func TestMobileStockProviderTransport(t *testing.T) {
 			local = secure.Listener.Addr().String()
 		case "untrusted.invalid:443":
 			local = untrusted.Listener.Addr().String()
+		case "api.github.com:443":
+			t.Error("embedded release attempted a GitHub API connection without a report")
+			return nil, fmt.Errorf("blocked GitHub API dial")
 		default:
 			return nil, fmt.Errorf("unexpected provider dial to %s", addr)
 		}
