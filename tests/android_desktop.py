@@ -38,7 +38,8 @@ def click(node):
 
 def cancel_picker():
     if not args.prototype:
-        click(wait_for(lambda n: n.get('text') == 'Choose ZIP', 'PWA ZIP chooser'))
+        click(wait_for(lambda n: n.get('class') == 'android.widget.Button'
+                       and n.get('text') == 'ZIP archive: No file chosen', 'WebView ZIP chooser'))
     wait_for(lambda n: 'documentsui' in n.get('package', ''), 'system document picker')
     shell('input', 'keyevent', 'KEYCODE_BACK')
     if not args.prototype:
