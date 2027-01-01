@@ -48,7 +48,15 @@ final class TurnOwnership {
         private Lease(long deadline) { this.deadline = deadline; }
     }
 
+    private final java.util.Set<Runnable> leaseListeners = new java.util.LinkedHashSet<>();
     private Lease lease;
+
+    void addLeaseListener(Runnable listener) { leaseListeners.add(listener); }
+    void removeLeaseListener(Runnable listener) { leaseListeners.remove(listener); }
+
+    private void leaseChanged() {
+        for (Runnable listener : leaseListeners) listener.run();
+    }
     private long deadline = -1;
     private long revision = -1;
     private long activeBaseline = -1;
@@ -63,10 +71,13 @@ final class TurnOwnership {
         activeBaseline = observedRevision;
         idleGeneration++;
         lease = new Lease(deadline);
+        leaseChanged();
         return lease;
     }
 
     Lease current() { return lease; }
+
+    long deadline() { return deadline; }
 
     boolean expired(long now) { return deadline >= 0 && now >= deadline; }
 
@@ -91,6 +102,7 @@ final class TurnOwnership {
         if (!owns(candidate)) return;
         lease = null;
         idleGeneration++;
+        leaseChanged();
     }
 
     void observeInactive() {

@@ -22,8 +22,13 @@ final class TurnMonitor {
     private final ExecutorService worker;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::poll;
+    private final Runnable refresh = this::refresh;
+    private final StatusReadGate reads = new StatusReadGate();
     final Button button;
-    private boolean visible, reading;
+    private boolean visible;
+    private long visibilityEpoch;
+    private TurnOwnership owner;
+    private LocalStatusEvents events;
     private TurnOwnership.Approval approval;
 
     TurnMonitor(Activity activity, ExecutorService worker) {
@@ -36,9 +41,29 @@ final class TurnMonitor {
 
     void setVisible(boolean visible) {
         this.visible = visible;
-        if (!visible && approval != null) approval.pause();
+        if (!visible) {
+            if (approval != null) approval.pause();
+            detach();
+        } else {
+            RemoteAttention.Source source = RemoteAttention.current();
+            if (owner != source.monitoring) {
+                detach();
+                owner = source.monitoring;
+                owner.addLeaseListener(refresh);
+                if (source.origin == null) events = LocalStatusEvents.subscribe(activity, refresh);
+            }
+            refresh();
+        }
+    }
+
+    private void detach() {
+        visibilityEpoch++;
+        if (owner != null) owner.removeLeaseListener(refresh);
+        owner = null;
+        if (events != null) events.close();
+        events = null;
         handler.removeCallbacks(poll);
-        if (visible) handler.post(poll);
+        handler.removeCallbacks(refresh);
     }
 
     void sourceChanged() {
@@ -47,22 +72,28 @@ final class TurnMonitor {
         setVisible(visible);
     }
 
+    private void refresh() {
+        reads.request();
+        handler.removeCallbacks(refresh);
+        handler.removeCallbacks(poll);
+        if (visible) handler.post(poll);
+    }
+
     private void poll() {
-        if (!visible || reading) return;
+        if (!visible) return;
         RemoteAttention.Source source = RemoteAttention.current();
         TurnOwnership.Lease lease = source.monitoring.current();
         if (lease != null) {
             // The service owns status reads and widget updates until it stops.
             showStop(lease);
-            handler.postDelayed(poll, 2000);
             return;
         }
-        long generation = source.monitoring.idleGeneration();
-        reading = true;
+        if (!reads.begin(events == null || events.ready())) return;
+        long generation = source.monitoring.idleGeneration(), epoch = visibilityEpoch;
         TurnOwnership.Approval verify = verification();
         worker.execute(() -> {
             TurnStatus snapshot = TurnStatus.read(activity, source);
-            handler.post(() -> apply(source, generation, snapshot, verify));
+            handler.post(() -> apply(source, generation, epoch, snapshot, verify));
         });
     }
 
@@ -70,12 +101,16 @@ final class TurnMonitor {
         return approval != null && approval.verifying() ? approval : null;
     }
 
-    private void apply(RemoteAttention.Source source, long generation, TurnStatus snapshot, TurnOwnership.Approval verify) {
-        reading = false;
+    private void apply(RemoteAttention.Source source, long generation, long epoch, TurnStatus snapshot, TurnOwnership.Approval verify) {
+        boolean again = reads.finish();
         if (!visible) return;
-        if (source != RemoteAttention.current() || generation != source.monitoring.idleGeneration()
+        if (epoch != visibilityEpoch || source != RemoteAttention.current() || generation != source.monitoring.idleGeneration()
                 || verify != verification() || source.monitoring.current() != null) {
-            handler.post(poll);
+            refresh();
+            return;
+        }
+        if (again && verify != null) {
+            refresh();
             return;
         }
         boolean start = verify != null && snapshot != null && snapshot.active
@@ -91,7 +126,7 @@ final class TurnMonitor {
                             .setMessage(source.origin == null ? R.string.watch_local_error : R.string.watch_requirements)
                             .setNegativeButton(android.R.string.cancel, null)
                             .setPositiveButton(R.string.watch_retry, (dialog, which) -> setVisible(visible)).show());
-            if (snapshot == TurnStatus.UNSUPPORTED) return;
+            if (snapshot == TurnStatus.UNSUPPORTED && !again) return;
         } else {
             snapshot.updateLocalWidget(activity);
             if (!snapshot.active) {
@@ -106,7 +141,15 @@ final class TurnMonitor {
                 if (start) start(source, generation, snapshot.revision);
             }
         }
-        handler.postDelayed(poll, snapshot == null ? 5000 : 2000);
+        if (again) refresh();
+        else if (source.monitoring.current() == null) {
+            if (events == null || !events.receiving() || snapshot == null) {
+                handler.postDelayed(refresh, snapshot == null ? 5000 : 2000);
+            } else if (snapshot.active) {
+                long remaining = source.monitoring.deadline() - SystemClock.elapsedRealtime();
+                if (remaining > 0) handler.postDelayed(refresh, remaining);
+            }
+        }
     }
 
     private void show(int text, View.OnClickListener action) {

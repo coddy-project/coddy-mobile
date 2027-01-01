@@ -18,6 +18,8 @@ public final class TurnService extends Service {
     private static final class Run {
         final RemoteAttention.Source source;
         final TurnOwnership.Lease lease;
+        final StatusReadGate reads = new StatusReadGate();
+        LocalStatusEvents events;
         int startId;
 
         Run(RemoteAttention.Source source, TurnOwnership.Lease lease, int startId) {
@@ -107,12 +109,19 @@ public final class TurnService extends Service {
         Run started = new Run(source, lease, startId);
         run = started;
         handler.postDelayed(() -> canPoll(started), Math.max(0, lease.deadline - SystemClock.elapsedRealtime()));
+        if (source.origin == null) {
+            started.events = LocalStatusEvents.subscribe(this, () -> refresh(started));
+            checkNotifications(started);
+        }
         poll(started);
         return START_NOT_STICKY;
     }
 
     private void clearRun() {
-        if (run != null) run.source.monitoring.release(run.lease);
+        if (run != null) {
+            if (run.events != null) run.events.close();
+            run.source.monitoring.release(run.lease);
+        }
         run = null;
         handler.removeCallbacksAndMessages(null);
     }
@@ -135,8 +144,19 @@ public final class TurnService extends Service {
         return false;
     }
 
+    private void checkNotifications(Run expected) {
+        if (canPoll(expected) && (!expected.events.ready() || expected.events.receiving())) {
+            handler.postDelayed(() -> checkNotifications(expected), 2000);
+        }
+    }
+
+    private void refresh(Run expected) {
+        expected.reads.request();
+        poll(expected);
+    }
+
     private void poll(Run expected) {
-        if (!canPoll(expected)) return;
+        if (!canPoll(expected) || !expected.reads.begin(expected.events == null || expected.events.ready())) return;
         worker.execute(() -> {
             TurnStatus snapshot = TurnStatus.read(this, expected.source);
             handler.post(() -> applyStatus(expected, snapshot));
@@ -149,6 +169,12 @@ public final class TurnService extends Service {
 
     private void applyStatus(Run expected, TurnStatus snapshot) {
         if (!canPoll(expected)) return;
+        boolean again = expected.reads.finish();
+        if (again && (snapshot == null || !snapshot.active)) {
+            // A hint overlapped the read; don't end a watch on a possibly superseded result.
+            poll(expected);
+            return;
+        }
         if (snapshot == null || snapshot == TurnStatus.UNSUPPORTED) {
             alert(snapshot == null ? R.string.watch_lost : R.string.watch_unsupported);
             finish(expected);
@@ -163,7 +189,10 @@ public final class TurnService extends Service {
             cancelAlert(this);
         }
         if (!snapshot.active) finish(expected);
-        else handler.postDelayed(() -> poll(expected), 2000);
+        else if (again) poll(expected);
+        else if (expected.events == null || !expected.events.receiving()) {
+            handler.postDelayed(() -> refresh(expected), 2000);
+        }
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
