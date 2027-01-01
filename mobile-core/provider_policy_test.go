@@ -20,9 +20,16 @@ func TestMobileStockProviderPolicy(t *testing.T) {
 	}
 	check := func(want error) {
 		t.Helper()
-		for _, kind := range []providerconsent.Kind{providerconsent.ACP, providerconsent.CredentialHelper} {
-			if err := providerconsent.Check(providerconsent.Recipient{Kind: kind}); !errors.Is(err, want) {
-				t.Errorf("%s: %v, want %v", kind, err, want)
+		for _, kind := range []providerconsent.Kind{
+			providerconsent.HTTP, providerconsent.ACP, providerconsent.PiCLI,
+			providerconsent.CredentialHelper, providerconsent.CursorCLI, providerconsent.GrokCLI,
+		} {
+			expected := want
+			if mobileStrictProviderTransport && kind != providerconsent.HTTP {
+				expected = providerconsent.ErrDenied
+			}
+			if err := providerconsent.Check(providerconsent.Recipient{Kind: kind, Origin: "https://provider.invalid"}); !errors.Is(err, expected) {
+				t.Errorf("%s: %v, want %v", kind, err, expected)
 			}
 		}
 	}

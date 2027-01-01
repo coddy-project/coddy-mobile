@@ -6,14 +6,14 @@ These instructions build the shared Android and iOS profile from source. Run com
 
 Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Run `./stage.sh --print-revision` to see which agent commit you need, even before cloning the agent. Set `CODDY_AGENT` to the absolute path of a local coddy-agent Git checkout containing that commit. Staging exports the selected revision without modifying the checkout, installs UI dependencies with `npm ci` and builds the UI. Dependency downloads can require network access.
 
-The default `stock` profile builds both apps from `mobile-core/` and the upstream `cmd/coddy`. Use an agent revision with the `credentials` package and protected remote routes (tested with 1.5.67). The `prototype` profile applies `mobile.patch` to the older onboarding UI and stages `engine/` as `mobileprobe`. Select a profile with `CODDY_MOBILE_TARGET=stock` or `CODDY_MOBILE_TARGET=prototype`. `SMOKE=1` always selects the prototype. Run `SMOKE=1 ./stage.sh --print-revision` to see its separate pin. An explicit `CODDY_AGENT_SHA` overrides the pin in either profile.
+The default `stock` profile builds both apps from `mobile-core/` and the upstream `cmd/coddy`. Use an agent revision with the `credentials` package, protected remote routes and `sdk/providertransport`. Stock staging rejects revisions without the provider transport SDK. The `prototype` profile applies `mobile.patch` to the older onboarding UI and stages `engine/` as `mobileprobe`. Select a profile with `CODDY_MOBILE_TARGET=stock` or `CODDY_MOBILE_TARGET=prototype`. `SMOKE=1` always selects the prototype. Run `SMOKE=1 ./stage.sh --print-revision` to see its separate pin. An explicit `CODDY_AGENT_SHA` overrides the pin in either profile.
 
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent
 ./build-core.sh test
 ```
 
-The test target runs the stock mobile bridge, credential store, provider sign-in and remote forwarding tests for a stock stage, or the prototype mobile Go tests on `./mobileprobe` for a prototype stage, with the race detector. Each default invocation stages a fresh copy under `build/source.*`; `SOURCE` must match the intended profile. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
+With the race detector, the test target runs the stock mobile bridge, credential store, provider sign-in and remote forwarding tests for a stock stage, or the prototype mobile Go tests on `./mobileprobe` for a prototype stage. The stock suite enables the Android provider policy at compile time in the actual Go host and uses local HTTP and TLS fixtures to test legacy settings, catalog, chat, retry, redirects, proxying and sign-in without an account or provider key. Each default invocation stages a fresh copy under `build/source.*`; `SOURCE` must match the intended profile. To reuse a stage, set `SOURCE` to its path; recreate it after changing the engine, patch or upstream revision.
 
 Before Go embeds `styles.css`, `stage.sh` runs `webview-css.mjs` and checks the permission card styles. Android WebView 113 can lose the color in borders and shadows that use `color-mix()` with a variable. The build moves each affected value into a local CSS variable so WebView resolves it before parsing the shorthand. Re-stage after changing this step.
 

@@ -1,0 +1,26 @@
+--- a/external/ui/src/ui/onboarding/ProviderPickerDialog.tsx
++++ b/external/ui/src/ui/onboarding/ProviderPickerDialog.tsx
+@@ -1,3 +1,4 @@
++import { MobileProviderTransportNotice } from "../../MobileProviderTransportNotice";
+ import { withoutDecisionsMetadata } from "../settings/decisionsModels";
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { useT } from "../i18n/I18nProvider";
+@@ -736,2 +737,3 @@
+           <p className="provider-picker-lead">{t("onboarding.lead")}</p>
++          <MobileProviderTransportNotice />
+         </div>
+--- a/external/ui/src/ui/settings/SettingsSection.tsx
++++ b/external/ui/src/ui/settings/SettingsSection.tsx
+@@ -1,3 +1,4 @@
++import { MobileProviderTransportNotice } from "../../MobileProviderTransportNotice";
+ import {
+   DecisionsModelField,
+   DecisionsModelPicker,
+@@ -836,6 +837,7 @@
+     <>
+       {props.section.id === "providers" ? (
+         <NeuralDeepCleanupScope>
++          <MobileProviderTransportNotice settings />
+           <BuiltinSettingsSection {...props} />
+           <NeuralDeepCleanupNotice />
+         </NeuralDeepCleanupScope>
