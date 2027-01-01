@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 profile=${CODDY_MOBILE_TARGET:-stock}
 if [[ ${SMOKE:-0} == 1 ]]; then profile=prototype; fi
 case $profile in
-    stock) pin=c73fc09e7f8ed2ddcd68e7b4275f37ff15759524 ;;
+    stock) pin=c6b248e5e4553a894a48f429472b210080895fef ;;
     # The emulator profile still applies mobile.patch to the older onboarding UI.
     prototype) pin=586762712c49423bdee76cfcd1edfdd2679ceaff ;;
     *) echo 'Unknown mobile profile' >&2; exit 2 ;;
