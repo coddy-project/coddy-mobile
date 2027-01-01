@@ -18,7 +18,7 @@ After that source check, [the mobile overlay](../mobile-core/no-self-update.patc
 
 The runtime confines `HOME`, `TMPDIR` and `CODDY_HOME` to the app-private root, creates `project/` and `coddy/`, starts one server per process on a random `127.0.0.1` port and returns the URL and a fresh session token. Repeated starts for the same root and storage mode return the existing endpoint. A running core rejects a different root, a storage-mode change or a reset. The host installs the token as a host-only, HttpOnly, SameSite Strict cookie and loads the shared Coddy PWA. Both platforms request `lang=ru` when the primary device language is Russian and `lang=en` otherwise. The token is not passed to page JavaScript. The Android WebView uses a restricted native prompt for remote connections. It has no general-purpose JavaScript interface.
 
-A wrapper around the server checks the cookie, Host, Origin and cross-site fetch metadata and sets referrer and cache response headers. The runtime reports turn status for native polling through the `status` operation. Cookies are not port-scoped. The host and server checks have not been independently audited. Recheck the overlay and provider transport coverage when updating the pinned upstream revision.
+A wrapper around the server checks the cookie, Host, Origin and cross-site fetch metadata and sets referrer and cache response headers. The runtime reports turn status to the native host through the `status` operation. Cookies are not port-scoped. The host and server checks have not been independently audited. Recheck the overlay and provider transport coverage when updating the pinned upstream revision.
 
 ## Prototype smoke engine
 
@@ -77,7 +77,11 @@ On iOS, the chat WKWebView uses a nonpersistent cookie store. WebKit content rul
 
 ## Status, background execution and widgets
 
-The runtime's native `status` operation returns an active flag, revision and event, without session IDs, paths, prompts or answers. Native code polls the snapshot rather than reading the transcript. Events can be missed between polls.
+The runtime's native `status` operation returns an active flag, revision and event, without session IDs, paths, prompts or answers. The stock core adds two native-only counters. `run` is nonzero only during a single uninterrupted running interval. A prompt, overlapping turn or consent change invalidates that interval. `steps` counts `completed` updates on the live tool stream during the interval, including automatic context compaction. It is an event count, not a count of unique tools. Neither field appears in the HTTP response.
+
+The native `watchStatus` operation returns a nonblocking, close-on-exec read descriptor for the current process. The host subscribes before taking its first snapshot. A byte means the snapshot may have changed, not that a particular event occurred. A full pipe already has a wake pending. Replacing the subscription or stopping the server closes the writer. Rapid transitions can coalesce. No webhook, network listener or transcript access is involved.
+
+On iOS the host uses a dispatch source, falling back to the timer for older cores. The [iOS 26 continued task](../ios/README.md#background-execution) reports completed steps against the allowance shown before the user opts in. It does not estimate the percentage of the conversation completed.
 
 The native bridge reads the same in-process snapshot as `GET /coddy/attention`. A pending HTTP permission takes priority over a question, then a running turn. The last turn to finish sets the terminal state.
 

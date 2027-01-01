@@ -31,6 +31,9 @@ type mobileReply struct {
 	Active       bool   `json:"active"`
 	Event        string `json:"event"`
 	Revision     uint64 `json:"revision"`
+	FD           int    `json:"fd,omitempty"`
+	Run          uint64 `json:"run,omitempty"`
+	Steps        int64  `json:"steps,omitempty"`
 }
 
 type mobileRuntime struct {
@@ -109,12 +112,15 @@ func mobileCall(root, request string) (mobileReply, error) {
 				return mobileReply{}, credentials.ErrUnavailable
 			}
 			return mobileReply{Result: value}, nil
+		case "watchStatus":
+			fd, err := srv.status.WatchMobileStatus()
+			return mobileReply{FD: fd}, err
 		case "status":
 			if !srv.consent.allowed() {
 				return mobileReply{Event: "idle"}, nil
 			}
-			active, event, revision := srv.status()
-			return mobileReply{Active: active, Event: event, Revision: revision}, nil
+			snapshot, run, steps := srv.status.MobileSnapshot()
+			return mobileReply{Active: snapshot.Active, Event: snapshot.Event, Revision: snapshot.Revision, Run: run, Steps: steps}, nil
 		case "import":
 			folder, err := importProject(root)
 			return mobileReply{Folder: folder}, err
@@ -184,6 +190,7 @@ func launchMobileHost(root string, host *credentials.Host) (*mobileRuntime, erro
 	ctx = httpserver.WithMobileHost(ctx, func(addr string, next http.Handler, status httpserver.MobileStatus, remote httpserver.MobileRemote) http.Handler {
 		srv.remote = remote
 		srv.status = status
+		srv.consent.onChange = status.MobileConsentChanged
 		select {
 		case bound <- addr:
 		default:

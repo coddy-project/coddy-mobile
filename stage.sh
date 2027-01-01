@@ -41,13 +41,14 @@ if [[ $profile == stock ]]; then
     done
     git -C "$agent" archive "$revision" cmd/coddy credentials | tar -xf - -C "$stage"
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/host.patch
-    for overlay in mobile-core/auth/auth.patch mobile-core/remote/remote.patch mobile-core/remote-ui.patch; do
+    for overlay in mobile-core/progress.patch mobile-core/auth/auth.patch mobile-core/remote/remote.patch mobile-core/remote-ui.patch; do
         (cd "$stage" && patch -p1 -F0 -f >&2) < "$overlay"
     done
     cp mobile-core/auth/*.go "$stage/internal/llm/"
     cp mobile-core/remote/*.go "$stage/external/httpserver/"
     cp mobile-core/http.go "$stage/external/httpserver/mobile_host.go"
-    cp mobile-core/attention.go "$stage/external/httpserver/mobile_attention.go"
+    cp mobile-core/attention.go "$stage/internal/session/mobile_attention.go"
+    cp mobile-core/progress_test.go "$stage/external/httpserver/mobile_progress_test.go"
     cp mobile-core/attention_test.go "$stage/cmd/coddy/mobile_attention_test.go"
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
     cp -R mobile-core/mobilevault "$stage/internal/"

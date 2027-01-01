@@ -38,7 +38,11 @@ entitlements="$build_dir/entitlements"
 rm -f "$generated"
 rm -rf "$entitlements"
 defines=()
-sources=(main.swift)
+sources=(main.swift TurnContinuation.swift)
+sdk_version=$(xcrun --sdk "$platform" --show-sdk-version)
+if (( ${sdk_version%%.*} >= 26 )); then
+  defines+=(-D CODDY_CONTINUED_TASKS)
+fi
 if [[ -n "$widget_group" ]]; then
   if [[ ! "$widget_group" =~ ^group\.[A-Za-z0-9]([A-Za-z0-9.-]{0,61}[A-Za-z0-9])?$ ]]; then
     echo "CODDY_WIDGET_GROUP must look like group.example.name" >&2

@@ -21,6 +21,13 @@ private struct StatusResult: Decodable {
     let active: Bool
     let revision: Int64
     let event: String
+    let run: Int64?
+    let steps: Int64?
+    let error: String?
+}
+
+private struct StatusWatch: Decodable {
+    let fd: Int32
 }
 
 private struct ImportResult: Decodable {
@@ -39,13 +46,32 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
     private var pendingImports: [URL] = []
     private var pendingPicker = false
     private var statusTimer: Timer?
+    private var source: DispatchSourceRead?
+    private var latest: StatusResult?
+    private var reads = StatusReads()
+    private var disconnected = false
+    private var optionEpoch = 0
+    private var requested: Bool {
+        #if CODDY_CONTINUED_TASKS
+        if #available(iOS 26.0, *) { return TurnContinuation.shared.requested }
+        #endif
+        return false
+    }
+    private let backgroundButton = UIButton(type: .system)
+    private var isRussian: Bool { Locale.preferredLanguages.first?.hasPrefix("ru") == true }
+    private func text(_ en: String, _ ru: String) -> String { isRussian ? ru : en }
+    private var continuing: Bool {
+        #if CODDY_CONTINUED_TASKS
+        if #available(iOS 26.0, *) { return TurnContinuation.shared.active }
+        #endif
+        return false
+    }
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var backgrounded = false
     private var lastRevision: Int64?
     #if CODDY_WIDGET
     private var lastWidgetUpdate = Date.distantPast
     #endif
-    private var statusInFlight = false
     #if targetEnvironment(simulator)
     private var smokePhase = 0
     private var smokeInFlight = false
@@ -111,12 +137,16 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         }
     }
 
-    func enterBackground() {
-        backgrounded = true
-        guard ready, backgroundTask == .invalid else { return }
+    func prepareForBackground() {
+        optionEpoch += 1
+        guard ready, !continuing, backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Coddy completion") { [weak self] in
             self?.endBackgroundTask()
         }
+    }
+
+    func enterBackground() {
+        backgrounded = true
         pollStatus()
     }
 
@@ -126,6 +156,15 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         pollStatus()
     }
 
+    func disconnect() {
+        disconnected = true
+        ready = false
+        stopContinuation()
+        endBackgroundTask()
+        statusTimer?.invalidate()
+        source?.cancel()
+    }
+
     private func endBackgroundTask() {
         guard backgroundTask != .invalid else { return }
         let task = backgroundTask
@@ -133,15 +172,75 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         UIApplication.shared.endBackgroundTask(task)
     }
 
+    private func observeStatus() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let fd = self.call(["op": "watchStatus"], as: StatusWatch.self)?.fd
+            DispatchQueue.main.async {
+                guard !self.disconnected else {
+                    if let fd, fd > 0 { close(fd) }
+                    return
+                }
+                guard let fd, fd > 0 else { self.useTimer(); return }
+                let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+                source.setCancelHandler { close(fd) }
+                source.setEventHandler { [weak self] in
+                    guard let self else { return }
+                    var hints = [UInt8](repeating: 0, count: 1024)
+                    let n = hints.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+                    if n > 0 { self.pollStatus() }
+                    else if n == 0 || (errno != EAGAIN && errno != EINTR) { self.useTimer() }
+                }
+                self.source = source
+                source.resume()
+                self.pollStatus()
+            }
+        }
+    }
+
+    private func useTimer() {
+        source?.cancel()
+        source = nil
+        statusTimer?.invalidate()
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pollStatus() }
+        pollStatus()
+    }
+
+    deinit {
+        source?.cancel()
+        statusTimer?.invalidate()
+    }
+
     private func pollStatus() {
-        guard ready, !statusInFlight, !backgrounded || backgroundTask != .invalid else { return }
-        statusInFlight = true
+        guard ready, !backgrounded || backgroundTask != .invalid || continuing else { return }
+        guard reads.begin() else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             let status = self.call(["op": "status"], as: StatusResult.self)
             DispatchQueue.main.async {
-                self.statusInFlight = false
-                guard let status = status else { return }
+                defer { if self.reads.finish() { self.pollStatus() } }
+                guard self.ready, !self.backgrounded || self.backgroundTask != .invalid || self.continuing else { return }
+                guard let status, status.error == nil else {
+                    if let attempt = self.reads.retry() {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(attempt)) { [weak self] in
+                            if self?.reads.failures == attempt { self?.pollStatus() }
+                        }
+                        return
+                    }
+                    self.latest = nil
+                    self.stopContinuation()
+                    self.refreshButton()
+                    self.endBackgroundTask()
+                    return
+                }
+                self.reads.succeeded()
+                self.latest = status
+                #if CODDY_CONTINUED_TASKS
+                if #available(iOS 26.0, *) {
+                    TurnContinuation.shared.update(run: status.run ?? 0, steps: status.steps ?? 0, event: status.event)
+                }
+                #endif
+                self.refreshButton()
                 if self.backgrounded && self.lastRevision != status.revision {
                     self.notify(event: status.event, revision: status.revision)
                 }
@@ -157,10 +256,72 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
                 }
                 #endif
                 self.lastRevision = status.revision
-                if self.backgrounded && !status.active { self.endBackgroundTask() }
+                if self.backgrounded && status.event != "running" { self.endBackgroundTask() }
             }
         }
     }
+
+    private func refreshButton() {
+        backgroundButton.isHidden = latest?.event != "running"
+        backgroundButton.setTitle(requested ? text("Stop background mode", "Выключить фоновый режим")
+            : text("Background options", "Фоновый режим"), for: .normal)
+    }
+
+    func stopContinuation() {
+        #if CODDY_CONTINUED_TASKS
+        if #available(iOS 26.0, *) { TurnContinuation.shared.finish(success: false) }
+        #endif
+    }
+
+    @objc private func backgroundOptions() {
+        guard !backgrounded, presentedViewController == nil, let status = latest else { return }
+        if requested { stopContinuation(); return }
+        let dialog = UIAlertController(title: text("Background options", "Фоновый режим"),
+            message: text("iOS can suspend Coddy. Alerts work only while the app can run.",
+                          "iOS может приостановить Coddy. Уведомления приходят, пока приложение работает."), preferredStyle: .alert)
+        #if CODDY_CONTINUED_TASKS
+        if #available(iOS 26.0, *), let run = status.run, run > 0 {
+            let limit = TurnContinuation.limit
+            let epoch = optionEpoch
+            dialog.message = text("Continue for up to \(limit) agent steps, including tools and context compaction. iOS may stop it sooner. Ending background mode does not cancel the turn.",
+                                  "Coddy сможет продолжить работу в фоне до \(limit) шагов, включая вызовы инструментов и сжатие контекста. iOS может прервать работу раньше. Выключение режима не отменяет ход.")
+            dialog.addAction(UIAlertAction(title: text("Continue in background", "Продолжить в фоне"), style: .default) { [weak self] _ in
+                self?.startContinuation(run: run, epoch: epoch)
+            })
+        }
+        #endif
+        dialog.addAction(UIAlertAction(title: text("Enable alerts", "Включить уведомления"), style: .default) { [weak self] _ in
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+                if !granted || error != nil {
+                    DispatchQueue.main.async {
+                        guard let self, !self.backgrounded else { return }
+                        self.alert("Coddy", self.text("Check notification access in iOS Settings.", "Проверьте доступ к уведомлениям в настройках iOS."))
+                    }
+                }
+            }
+        })
+        dialog.addAction(UIAlertAction(title: text("Cancel", "Отмена"), style: .cancel))
+        present(dialog, animated: true)
+    }
+
+    #if CODDY_CONTINUED_TASKS
+    @available(iOS 26.0, *)
+    private func startContinuation(run: Int64, epoch: Int) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let status = self.call(["op": "status"], as: StatusResult.self)
+            DispatchQueue.main.async {
+                guard self.ready, epoch == self.optionEpoch, self.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return }
+                guard let status, status.error == nil, status.event == "running", status.run == run,
+                      self.latest?.run == run, TurnContinuation.shared.start(run: run, steps: status.steps ?? 0) else {
+                    self.alert("Coddy", self.text("Background mode could not start. Keep Coddy open.", "Не удалось включить фоновый режим. Оставьте Coddy открытым."))
+                    return
+                }
+                self.pollStatus()
+            }
+        }
+    }
+    #endif
 
     private func notify(event: String, revision: Int64) {
         let message: String
@@ -252,6 +413,7 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
     }
 
     private func configure(_ result: StartResult?) {
+        guard !disconnected else { return }
         guard let result = result, result.error?.isEmpty != false,
               let rawURL = result.url, let url = URL(string: rawURL),
               url.scheme == "http", url.host == "127.0.0.1", let port = url.port, (1...65535).contains(port),
@@ -262,19 +424,19 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
         }
         origin = url
         ready = true
-        #if targetEnvironment(simulator)
-        let isSmokeTest = ProcessInfo.processInfo.arguments.contains("--coddy-smoke")
-        #else
-        let isSmokeTest = false
-        #endif
-        if !isSmokeTest {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, error in
-                if let error = error { NSLog("Cannot request notification permission: %@", error.localizedDescription) }
+        #if CODDY_CONTINUED_TASKS
+        if #available(iOS 26.0, *) {
+            TurnContinuation.shared.onChange = { [weak self] in
+                self?.refreshButton()
+                if self?.continuing == true {
+                    self?.endBackgroundTask()
+                    self?.pollStatus()
+                }
             }
         }
-        statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.pollStatus() }
-        pollStatus()
-        if backgrounded { enterBackground() }
+        #endif
+        if backgrounded { prepareForBackground() }
+        observeStatus()
         let imports = pendingImports
         pendingImports.removeAll()
         imports.forEach { openImport($0) }
@@ -304,13 +466,20 @@ final class Host: UIViewController, WKNavigationDelegate, WKUIDelegate, UIDocume
             self.webView.isOpaque = false
             self.webView.navigationDelegate = self
             self.webView.uiDelegate = self
-            self.view.addSubview(self.webView)
+            self.backgroundButton.addTarget(self, action: #selector(self.backgroundOptions), for: .touchUpInside)
+            self.backgroundButton.configuration = .plain()
+            self.backgroundButton.configuration?.buttonSize = .large
+            self.refreshButton()
+            let column = UIStackView(arrangedSubviews: [self.backgroundButton, self.webView])
+            column.axis = .vertical
+            column.translatesAutoresizingMaskIntoConstraints = false
+            self.view.addSubview(column)
             self.view.keyboardLayoutGuide.usesBottomSafeArea = true
             NSLayoutConstraint.activate([
-                self.webView.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
-                self.webView.leadingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.leadingAnchor),
-                self.webView.trailingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.trailingAnchor),
-                self.webView.bottomAnchor.constraint(equalTo: self.view.keyboardLayoutGuide.topAnchor)
+                column.topAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.topAnchor),
+                column.leadingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.leadingAnchor),
+                column.trailingAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.trailingAnchor),
+                column.bottomAnchor.constraint(equalTo: self.view.keyboardLayoutGuide.topAnchor)
             ])
             config.websiteDataStore.httpCookieStore.setCookie(cookie) { [weak self] in self?.loadHome() }
         }
@@ -645,6 +814,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         completionHandler(true)
     }
 
+    func sceneWillResignActive(_ scene: UIScene) { (window?.rootViewController as? Host)?.prepareForBackground() }
+    func sceneDidBecomeActive(_ scene: UIScene) { (window?.rootViewController as? Host)?.enterForeground() }
+    func sceneDidDisconnect(_ scene: UIScene) { (window?.rootViewController as? Host)?.disconnect() }
     func sceneDidEnterBackground(_ scene: UIScene) { (window?.rootViewController as? Host)?.enterBackground() }
-    func sceneWillEnterForeground(_ scene: UIScene) { (window?.rootViewController as? Host)?.enterForeground() }
 }
