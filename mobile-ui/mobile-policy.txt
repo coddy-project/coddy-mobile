@@ -1,4 +1,4 @@
-Last updated 31 December 2026
+Last updated 2 January 2027
 
 This policy covers Coddy Mobile for Android (dev.coddy.mobile) and iOS from the Coddy Project. You do not need a Coddy account. By default the agent runs on your device and connects directly to the AI provider you choose. On Android you can instead connect to a remote agent.
 
@@ -16,7 +16,13 @@ Choose Session only for a new connection, or Remember to save it on a device wit
 
 ## Projects and conversations
 
-When you select a ZIP file, Coddy extracts a copy into the app's private storage. Importing the archive does not send it to a model. Each import gets a folder in the same workspace. The agent can read files from more than one import in a conversation.
+With the local agent, Coddy previews ZIP files on your device and stores imported data in the app's private storage. The agent can read files from more than one import in a conversation.
+
+On Android, check which agent you selected before you preview a ZIP. If you selected a remote agent, Coddy sends the entire archive to that server for preview, before you confirm the import. Cancelling the import cannot recall data the server has already received. Previewing or importing a ZIP does not by itself send it to an AI model.
+
+Coddy does not encrypt exported ZIP files. A source ZIP contains project files. A session ZIP can include messages, tool results and attachments. A full project ZIP can include both project files and chat history with attachments.
+
+When you save a ZIP, the storage provider you choose receives the archive and may sync it to the cloud. If you share the saved file, the app you select can read the archive. Check the contents and destination before saving or sharing.
 
 To generate replies and propose changes, Coddy sends the provider your prompt, conversation context and tool results. These can include file names, paths, source code, entire files and personal information in those files. A multimodal model can also read images, including images inside an imported ZIP. The provider returns answers and requests for tool actions. Local agents edit the copy on the device. Remote agents edit files on the server.
 
@@ -40,7 +46,7 @@ Posting the issue requires a GitHub account. The issue text and your GitHub user
 
 ## Retention and deletion
 
-Local projects, history and settings have no automatic expiry. To erase them on Android, clear the app's storage in system settings or uninstall it. On iOS, choose Delete App rather than Offload App. Removing the app does not remove your original ZIP file.
+Local projects, history and settings have no automatic expiry. To erase them on Android, clear the app's storage in system settings or uninstall it. On iOS, choose Delete App rather than Offload App. Removing the app does not delete the original ZIP, exported files or copies sent to a remote server or another app. Delete saved files where you stored them. For other copies, contact the server operator or the service you used.
 
 Revoke the API key with your provider to stop further use of that key. Removing local data does not delete requests already sent. Contact your provider about its retention periods and deletion options.
 
