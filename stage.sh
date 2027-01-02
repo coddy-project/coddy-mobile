@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 profile=${CODDY_MOBILE_TARGET:-stock}
 if [[ ${SMOKE:-0} == 1 ]]; then profile=prototype; fi
 case $profile in
-    stock) pin=c6b248e5e4553a894a48f429472b210080895fef ;;
+    stock) pin=c73ff29ff5ccf351e86e39dd354ddd7c4a56952b ;;
     # The emulator profile still applies mobile.patch to the older onboarding UI.
     prototype) pin=586762712c49423bdee76cfcd1edfdd2679ceaff ;;
     *) echo 'Unknown mobile profile' >&2; exit 2 ;;
@@ -26,6 +26,21 @@ agent=${CODDY_AGENT:?Set CODDY_AGENT to the coddy-agent checkout}
 if [[ $(git -C "$agent" cat-file -t "$revision") != commit ]]; then
     echo 'Selected agent revision must exist as a commit in CODDY_AGENT' >&2
     exit 1
+fi
+if [[ $profile == stock ]]; then
+    missing=()
+    git -C "$agent" grep -Eq "addEventListener\([\"']coddy:import-zip[\"']" "$revision" -- external/ui/src || missing+=(coddy:import-zip-listener)
+    for dialog in ProjectArchiveDialog SessionArchiveDialog; do
+        file="external/ui/src/ui/sessions/$dialog.tsx"
+        if ! git -C "$agent" grep -Fq ').coddyArchiveSave' "$revision" -- "$file" ||
+           ! git -C "$agent" grep -Eq 'nativeSave\(' "$revision" -- "$file"; then
+            missing+=("$dialog-save-hook")
+        fi
+    done
+    if (( ${#missing[@]} )); then
+        echo "Agent revision $revision lacks portable ZIP integration (${missing[*]}); choose a compatible merged revision for CODDY_AGENT_SHA." >&2
+        exit 1
+    fi
 fi
 mkdir -p build
 stage=$(mktemp -d build/source.XXXXXXXX)
@@ -52,7 +67,7 @@ if [[ $profile == stock ]]; then
     cp mobile-core/attention_test.go "$stage/cmd/coddy/mobile_attention_test.go"
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
     cp -R mobile-core/mobilevault "$stage/internal/"
-    cp mobile-core/{stock,stock_test,vault,vault_test}.go "$stage/cmd/coddy/"
+    cp mobile-core/{stock,stock_test,vault,vault_test,archive_stage,archive_stage_test}.go "$stage/cmd/coddy/"
     cp mobile-core/{provider_policy,provider_policy_test,provider_transport_*}.go "$stage/cmd/coddy/"
     bash tests/mobile-stock.sh "$stage" "$revision" >&2
     # The app package owns updates. The binary updater would contact GitHub before consent.
@@ -75,6 +90,10 @@ cp mobile-ui/* "$stage/external/ui/src/"
 # Older pins have no node context. Do not fetch a second, potentially stale snapshot.
 if [[ ! -f $stage/external/ui/src/ui/capabilities.ts ]]; then
     printf '%s\n' 'export function useCapabilities(): { status: string; acp?: string } { return { status: "legacy" }; }' > "$stage/external/ui/src/ui/capabilities.ts"
+fi
+if [[ $profile == stock ]]; then
+    node --test tests/mobile-archive-hook.test.mjs >&2
+    printf '\nimport "./mobileArchive.js";\n' >> "$stage/external/ui/src/main.tsx"
 fi
 if [[ $profile == prototype ]]; then
     cp tests/mobilePicker.test.tsx "$stage/external/ui/src/ui/onboarding/"

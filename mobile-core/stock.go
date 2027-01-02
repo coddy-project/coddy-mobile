@@ -40,6 +40,7 @@ type mobileRuntime struct {
 	mobileReply
 	root           string
 	consent        *providerConsent
+	archives       *archiveStage
 	cancel         context.CancelFunc
 	done           chan struct{}
 	status         httpserver.MobileStatus
@@ -180,7 +181,7 @@ func launchMobileHost(root string, host *credentials.Host) (*mobileRuntime, erro
 	}
 	var secret [32]byte
 	rand.Read(secret[:])
-	srv := &mobileRuntime{root: root, host: host, consent: consent, done: make(chan struct{}), mobileReply: mobileReply{Token: hex.EncodeToString(secret[:])}}
+	srv := &mobileRuntime{root: root, host: host, consent: consent, archives: newArchiveStage(root), done: make(chan struct{}), mobileReply: mobileReply{Token: hex.EncodeToString(secret[:])}}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv.cancel = cancel
 	if host != nil {
@@ -248,16 +249,30 @@ func (s *mobileRuntime) guard(addr string, next http.Handler) http.Handler {
 			s.consent.serve(w, r)
 			return
 		}
+		if r.URL.Path == "/coddy/mobile/archive" && s.archives != nil {
+			s.archives.serve(w, r)
+			return
+		}
 		if !s.consent.allowed() && (strings.HasPrefix(r.URL.Path, "/coddy/") || strings.HasPrefix(r.URL.Path, "/v1/")) {
 			http.Error(w, "Provider consent required", 403)
 			return
 		}
-		if s.host != nil && (r.URL.Path == "/coddy/info" || strings.HasPrefix(r.URL.Path, "/coddy/remotes/")) {
+		if s.host != nil && (r.URL.Path == "/coddy/info" || strings.HasPrefix(r.URL.Path, "/coddy/remotes/") || mobileProjectCopyPath(r.URL.Path)) {
 			r = httpserver.AuthenticatedHostRequest(r, s.host)
 		}
 		next.ServeHTTP(w, r)
 	})
 }
+
+func mobileProjectCopyPath(path string) bool {
+	const prefix = "/coddy/projects/"
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	id, suffix, found := strings.Cut(strings.TrimPrefix(path, prefix), "/")
+	return found && id != "" && suffix == "copy"
+}
+
 func writeSettingsResult(w http.ResponseWriter, status int, message string) {
 	writeSettingsJSON(w, status, struct {
 		OK    bool   `json:"ok"`

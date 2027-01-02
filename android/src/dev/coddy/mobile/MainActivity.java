@@ -8,9 +8,13 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import java.io.InputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
+import android.provider.OpenableColumns;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -61,10 +65,24 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(16, 16, 22);
     private static final int IMPORT_REQUEST = 100;
+    private static final int ZIP_INPUT_REQUEST = 101;
+    private ValueCallback<Uri[]> zipInput;
+    private static final int SAVE_ZIP_REQUEST = 102;
+    private ArchiveSave pendingSave;
+
+    private static final class ArchiveSave {
+        final String id;
+        final File path;
+        volatile boolean cancelled;
+        boolean copying;
+        ArchiveSave(String id, File path) { this.id = id; this.path = path; }
+    }
     private static final long MAX_IMPORT = 20L * 1024 * 1024;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService statusWorker = Executors.newSingleThreadExecutor();
+    // Opening a document can wait for a remote provider. Do not queue status reads behind it.
+    private final ExecutorService archiveWorker = Executors.newSingleThreadExecutor();
     private volatile boolean activityDestroyed;
     private volatile String origin;
     private volatile String approvedRemote;
@@ -265,7 +283,7 @@ public final class MainActivity extends Activity {
             configureWebView(webView);
             importBar = createImportBar();
             container.addView(importBar, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            monitor = new TurnMonitor(this, worker);
+            monitor = new TurnMonitor(this, statusWorker);
             container.addView(monitor.button, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             container.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
             loadPage(page);
@@ -295,13 +313,8 @@ public final class MainActivity extends Activity {
                 || (config.keyboard == Configuration.KEYBOARD_QWERTY
                     && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
                     && (config.screenWidthDp >= 960 || isInMultiWindowMode()));
-        importBar.setVisibility(desktop && statusView == null ? View.VISIBLE : View.GONE);
-        // On desktop, keep WebView's text selection and context menu intact.
-        webView.setOnLongClickListener(desktop ? null : v -> {
-            new AlertDialog.Builder(this).setItems(new String[]{getString(R.string.import_action)},
-                    (dialog, which) -> pickZip()).setNegativeButton(android.R.string.cancel, null).show();
-            return true;
-        });
+        importBar.setVisibility(statusView == null ? View.VISIBLE : View.GONE);
+        importBar.getChildAt(1).setVisibility(desktop ? View.VISIBLE : View.GONE);
     }
 
     private boolean useRussian() {
@@ -314,11 +327,12 @@ public final class MainActivity extends Activity {
         Button open = new Button(this, null, android.R.attr.borderlessButtonStyle);
         open.setAllCaps(false);
         open.setTextColor(Color.rgb(255, 186, 131));
-        open.setText(R.string.import_shortcut);
+        open.setText(R.string.import_action);
         open.setOnClickListener(v -> pickZip());
         bar.addView(open);
         TextView hint = new TextView(this);
         hint.setText(R.string.import_drop_here);
+        hint.setSingleLine();
         hint.setTextColor(Color.rgb(187, 188, 214));
         bar.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         bar.setOnDragListener(this::handleZipDrag);
@@ -335,13 +349,32 @@ public final class MainActivity extends Activity {
     }
 
     private void pickZip() {
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip")
-                .addCategory(Intent.CATEGORY_OPENABLE);
+        if (!RuntimeConfig.smoke()) {
+            if (hasTrustedPage()) {
+                webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('coddy:import-zip',{cancelable:true}))", handled -> {
+                    if ("true".equals(handled) && hasTrustedPage()) showNotice(R.string.import_update);
+                });
+            }
+            return;
+        }
+        Intent picker = zipPicker();
         try {
             startActivityForResult(picker, IMPORT_REQUEST);
         } catch (ActivityNotFoundException e) {
             showNotice(R.string.import_no_picker);
         }
+    }
+
+    private static Intent zipPicker() {
+        return new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{ZipPickerPolicy.ZIP, ZipPickerPolicy.ZIP_COMPRESSED, "application/octet-stream"})
+                .addCategory(Intent.CATEGORY_OPENABLE);
+    }
+
+    private void completeZipInput(Uri uri) {
+        ValueCallback<Uri[]> callback = zipInput;
+        zipInput = null;
+        if (callback != null) callback.onReceiveValue(uri == null ? null : new Uri[]{uri});
     }
 
     private boolean handleZipDrag(View bar, DragEvent event) {
@@ -369,10 +402,161 @@ public final class MainActivity extends Activity {
                     showNotice(R.string.import_no_access);
                     return false;
                 }
-                importZip(uri, grant);
+                if (RuntimeConfig.smoke()) importZip(uri, grant);
+                else dispatchDroppedZip(uri, grant);
                 break;
         }
         return true;
+    }
+
+    private String zipFilename(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                return ZipPickerPolicy.isZipFilename(name) ? name : null;
+            }
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("Coddy", "Document provider did not return a ZIP name");
+        }
+        return null;
+    }
+
+    private File archiveDirectory() throws java.io.IOException {
+        return new File(RuntimeConfig.root(this), "archive-transfer");
+    }
+
+    private boolean hasTrustedPage() {
+        String page = webView == null ? null : webView.getUrl();
+        return page != null && statusView == null && isAllowed(Uri.parse(page));
+    }
+
+    private void dispatchDroppedZip(Uri uri, DragAndDropPermissions grant) {
+        String id = java.util.UUID.randomUUID().toString().replace("-", "");
+        final File directory;
+        try { directory = archiveDirectory(); }
+        catch (java.io.IOException unavailable) {
+            grant.release();
+            showNotice(R.string.import_failed);
+            return;
+        }
+        File archive = new File(directory, id + ".drop");
+        archiveWorker.execute(() -> {
+            boolean complete = false;
+            try {
+                String name = zipFilename(uri);
+                if (!directory.isDirectory() && !directory.mkdirs()) throw new java.io.IOException("No staging directory");
+                try (InputStream input = getContentResolver().openInputStream(uri);
+                     OutputStream output = new FileOutputStream(archive)) {
+                    if (input == null) throw new java.io.IOException("Cannot open ZIP");
+                    byte[] buffer = new byte[8192];
+                    long size = 0;
+                    for (int count; (count = input.read(buffer)) != -1; ) {
+                        size += count;
+                        if (size > MAX_IMPORT) throw new java.io.IOException("ZIP exceeds 20 MiB");
+                        output.write(buffer, 0, count);
+                    }
+                }
+                complete = true;
+                mainHandler.post(() -> {
+                    if (hasTrustedPage()) {
+                        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('coddy:import-zip-file', {cancelable:true,detail:"
+                                + "{id:" + JSONObject.quote(id) + ",filename:" + JSONObject.quote(name == null ? "import.zip" : name)
+                                + "}}))", handled -> {
+                            if ("false".equals(handled)) return;
+                            deleteArchive(archive);
+                            if (hasTrustedPage()) showNotice(R.string.import_update);
+                        });
+                        mainHandler.postDelayed(() -> deleteArchive(archive), 60_000);
+                    } else deleteArchive(archive);
+                });
+            } catch (Exception failure) {
+                mainHandler.post(() -> showNotice(R.string.import_drop_failed));
+            } finally {
+                grant.release();
+                if (!complete) deleteArchive(archive);
+            }
+        });
+    }
+
+    private static void deleteArchive(File file) {
+        if (!file.delete() && file.exists()) android.util.Log.w("Coddy", "Could not delete archive staging file");
+    }
+
+    private void archivePrompt(String operation, String value, JsPromptResult result) {
+        if ("coddy:archive-cancel".equals(operation)) {
+            ArchiveSave save = pendingSave;
+            if (save != null && save.id.equals(value)) cancelArchiveSave();
+            result.confirm("ok");
+            return;
+        }
+        if (!visible || pendingSave != null || value == null || value.length() > 1024) { result.cancel(); return; }
+        try {
+            JSONObject request = new JSONObject(value);
+            String id = request.getString("id");
+            String filename = request.getString("filename");
+            if (!id.matches("[a-f0-9]{32}") || !ZipPickerPolicy.isZipFilename(filename)) { result.cancel(); return; }
+            File ready = new File(archiveDirectory(), id + ".ready");
+            File claimed = new File(archiveDirectory(), id + ".saving");
+            if (!ready.renameTo(claimed)) { result.cancel(); return; }
+            pendingSave = new ArchiveSave(id, claimed);
+            Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(ZipPickerPolicy.ZIP)
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, filename);
+            try {
+                startActivityForResult(picker, SAVE_ZIP_REQUEST);
+                result.confirm("queued");
+            } catch (RuntimeException unavailable) {
+                pendingSave = null;
+                deleteArchive(claimed);
+                result.cancel();
+            }
+        } catch (org.json.JSONException | java.io.IOException invalid) { result.cancel(); }
+    }
+
+    private void cancelArchiveSave() {
+        ArchiveSave save = pendingSave;
+        if (save == null) return;
+        save.cancelled = true;
+        if (!save.copying) {
+            finishActivity(SAVE_ZIP_REQUEST);
+            if (webView == null) finishArchiveSave(save, "cancelled");
+        }
+    }
+
+    private void finishArchiveSave(ArchiveSave save, String status) {
+        deleteArchive(save.path);
+        if (pendingSave != save) return;
+        pendingSave = null;
+        if (!activityDestroyed && hasTrustedPage()) {
+            webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('coddy:archive-save-result',{detail:{id:"
+                    + JSONObject.quote(save.id) + ",status:" + JSONObject.quote(status) + "}}))", null);
+        }
+    }
+
+    private void saveArchiveResult(int result, Intent data) {
+        ArchiveSave save = pendingSave;
+        if (save == null || save.copying) return;
+        if (save.cancelled) { finishArchiveSave(save, "cancelled"); return; }
+        Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) { finishArchiveSave(save, "cancelled"); return; }
+        if (!"content".equals(uri.getScheme()) || checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+            finishArchiveSave(save, "failed"); return;
+        }
+        save.copying = true;
+        archiveWorker.execute(() -> {
+            String status = "failed";
+            try (InputStream input = new FileInputStream(save.path)) {
+                OutputStream destination = save.cancelled ? null : getContentResolver().openOutputStream(uri, "wt");
+                if (destination == null && !save.cancelled) throw new java.io.IOException("Cannot write ZIP");
+                if (destination != null) try (OutputStream output = destination) {
+                    byte[] buffer = new byte[64 * 1024];
+                    for (int n; !save.cancelled && (n = input.read(buffer)) != -1; ) output.write(buffer, 0, n);
+                }
+                status = save.cancelled ? "cancelled" : "saved";
+            } catch (Exception failure) { status = save.cancelled ? "cancelled" : "failed"; }
+            String outcome = status;
+            mainHandler.post(() -> finishArchiveSave(save, outcome));
+        });
     }
 
     private void configureWindow() {
@@ -562,10 +746,12 @@ public final class MainActivity extends Activity {
         view.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onJsPrompt(WebView source, String url, String message, String value, JsPromptResult result) {
-                if (!"coddy:vault".equals(message)) return false;
+                boolean archive = "coddy:archive-save".equals(message) || "coddy:archive-cancel".equals(message);
+                if (!archive && !"coddy:vault".equals(message)) return false;
                 String current = source.getUrl();
                 if (RuntimeConfig.smoke() || activityDestroyed || source != webView || url == null || !isAllowed(Uri.parse(url))
                         || current == null || !isAllowed(Uri.parse(current))) result.cancel();
+                else if (archive) archivePrompt(message, value, result);
                 else vaultPrompt(value, result);
                 return true;
             }
@@ -626,7 +812,19 @@ public final class MainActivity extends Activity {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                              WebChromeClient.FileChooserParams params) {
-                callback.onReceiveValue(null);
+                if (RuntimeConfig.smoke() || view != webView || zipInput != null || !hasTrustedPage()
+                        || params.getMode() != FileChooserParams.MODE_OPEN || params.isCaptureEnabled()
+                        || !ZipPickerPolicy.accepts(params.getAcceptTypes())) {
+                    callback.onReceiveValue(null);
+                    return true;
+                }
+                zipInput = callback;
+                try {
+                    startActivityForResult(zipPicker(), ZIP_INPUT_REQUEST);
+                } catch (ActivityNotFoundException unavailable) {
+                    completeZipInput(null);
+                    showNotice(R.string.import_no_picker);
+                }
                 return true;
             }
         });
@@ -833,8 +1031,45 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != IMPORT_REQUEST || resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        importZip(data.getData(), null);
+        if (requestCode == SAVE_ZIP_REQUEST) {
+            saveArchiveResult(resultCode, data);
+            return;
+        }
+        if (requestCode == ZIP_INPUT_REQUEST) {
+            Uri uri = resultCode == RESULT_OK && data != null ? singleResultUri(data) : null;
+            boolean granted = uri != null && "content".equals(uri.getScheme())
+                    && checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED;
+            if (!granted || !hasTrustedPage()) { completeZipInput(null); return; }
+            // Some document providers label ZIPs as octet-stream. Check the
+            // scoped result off the UI thread before returning it to WebView.
+            archiveWorker.execute(() -> {
+                boolean valid = false;
+                try {
+                    String type = getContentResolver().getType(uri);
+                    valid = ZipPickerPolicy.validProviderType(type, zipFilename(uri));
+                } catch (RuntimeException unavailable) { android.util.Log.w("Coddy", "Could not inspect chosen ZIP"); }
+                boolean approved = valid;
+                mainHandler.post(() -> {
+                    completeZipInput(approved && hasTrustedPage() ? uri : null);
+                    if (!approved) showNotice(R.string.import_choose_zip);
+                });
+            });
+            return;
+        }
+        if (requestCode != IMPORT_REQUEST || !RuntimeConfig.smoke() || resultCode != RESULT_OK || data == null) return;
+        Uri uri = data.getData();
+        if (uri != null && "content".equals(uri.getScheme())) importZip(uri, null);
+    }
+
+    private static Uri singleResultUri(Intent data) {
+        Uri uri = data.getData();
+        ClipData clip = data.getClipData();
+        if (clip == null) return uri;
+        if (clip.getItemCount() != 1) return null;
+        Uri clipped = clip.getItemAt(0).getUri();
+        if (clipped == null || (uri != null && !uri.equals(clipped))) return null;
+        return clipped;
     }
 
     private void showNotice(int message) { showNotice(getText(message)); }
@@ -847,7 +1082,7 @@ public final class MainActivity extends Activity {
     private static final class ArchiveTooLarge extends java.io.IOException {}
 
     private void importZip(Uri uri, DragAndDropPermissions grant) {
-        worker.execute(() -> {
+        archiveWorker.execute(() -> {
             File file = null;
             String message;
             try {
@@ -864,12 +1099,15 @@ public final class MainActivity extends Activity {
                         output.write(buffer, 0, count);
                     }
                 }
+                ZipPickerPolicy.requireLegacySources(file);
                 byte[] result = CoddyNative.call(root.getAbsolutePath().getBytes(StandardCharsets.UTF_8), "{\"op\":\"import\"}".getBytes(StandardCharsets.UTF_8));
                 JSONObject json = new JSONObject(new String(result, StandardCharsets.UTF_8));
                 if (json.has("error")) throw new java.io.IOException("Rejected import");
                 String folder = json.getString("folder");
                 if (!folder.matches("import-[A-Za-z0-9._-]+")) throw new java.io.IOException("Invalid import response");
                 message = getString(R.string.import_success, folder);
+            } catch (ZipPickerPolicy.PortableArchiveException portable) {
+                message = getString(R.string.import_portable);
             } catch (ArchiveTooLarge tooLarge) {
                 message = getString(R.string.import_too_large);
             } catch (Exception | LinkageError unavailable) {
@@ -894,7 +1132,8 @@ public final class MainActivity extends Activity {
             try { RemoteVault.call(this, owner, "detach", "", "", "", "", false); }
             catch (Exception | LinkageError unavailable) { android.util.Log.w("Coddy", "Could not detach the closed activity"); }
         });
-        worker.shutdown();
+        statusWorker.shutdown();
+        archiveWorker.shutdown();
         releaseWebView(false);
         super.onDestroy();
     }
@@ -911,6 +1150,8 @@ public final class MainActivity extends Activity {
         }
         WebView view = webView;
         webView = null;
+        completeZipInput(null);
+        cancelArchiveSave();
         if (view != null) {
             if (!rendererGone) view.stopLoading();
             ViewParent parent = view.getParent();

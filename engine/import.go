@@ -51,6 +51,13 @@ func importProject(root string) (string, error) {
 		return "", fmt.Errorf("too many entries: %d (max %d)", len(zr.File), importMaxEntries)
 	}
 
+	for _, entry := range zr.File {
+		switch strings.ToLower(cleanImportRelPath(entry.Name)) {
+		case "manifest.json":
+			return "", errors.New("portable archive: use Import ZIP in Coddy instead of extracting editable sources")
+		}
+	}
+
 	projectDir := filepath.Join(root, "project")
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		return "", fmt.Errorf("create project dir: %w", err)

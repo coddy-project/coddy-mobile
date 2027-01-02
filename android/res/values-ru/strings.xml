@@ -24,9 +24,12 @@
     <string name="details_message">Проверьте текст ниже. Приложение ничего не отправит, пока Вы не выберете, куда им поделиться.</string>
     <string name="details_share">Поделиться сведениями</string>
     <string name="details_unavailable">Нет приложения, через которое можно поделиться сведениями.</string>
-    <string name="import_action">Импортировать ZIP проекта</string>
-    <string name="import_shortcut">Импорт ZIP (Ctrl+O)</string>
-    <string name="import_drop_here">Перетащите ZIP сюда</string>
+    <string name="import_action">Импорт ZIP</string>
+    <string name="import_drop_here">Ctrl+O или перетащите ZIP сюда</string>
+    <string name="import_update">Для импорта ZIP обновите мобильное приложение.</string>
+    <string name="import_portable">Чтобы открыть переносимый архив, выберите \"Импорт ZIP\" в новой версии Coddy.</string>
+    <string name="import_drop_failed">Не удалось прочитать ZIP. Проверьте, что файл доступен и не превышает 20 МиБ.</string>
+    <string name="import_choose_zip">Выберите ZIP-архив.</string>
     <string name="import_no_picker">Нет приложения для выбора файлов.</string>
     <string name="import_one_zip">Перетащите один ZIP-архив.</string>
     <string name="import_no_access">Не удалось прочитать архив. Выберите его через Ctrl+O.</string>

@@ -294,3 +294,18 @@ func TestImportDoesNotFollowSymlinkedZip(t *testing.T) {
 		t.Fatal("expected error: import.zip must be a regular file, not a symlink")
 	}
 }
+
+func TestImportRefusesPortableManifestBeforeExtraction(t *testing.T) {
+	for _, marker := range []string{"manifest.json", "./MANIFEST.JSON"} {
+		t.Run(marker, func(t *testing.T) {
+			root := t.TempDir()
+			writeZip(t, root, []zipEntry{{name: "private.txt", body: []byte("not source")}, {name: marker, body: []byte("{broken")}})
+			if _, err := importIn(t, root); err == nil || !strings.Contains(err.Error(), "portable") {
+				t.Fatalf("expected portable archive refusal, got %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "project")); !os.IsNotExist(err) {
+				t.Fatalf("extraction initialized the project directory: %v", err)
+			}
+		})
+	}
+}

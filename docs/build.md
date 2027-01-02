@@ -8,6 +8,10 @@ Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Run `./stage.sh -
 
 The default `stock` profile builds both apps from `mobile-core/` and the upstream `cmd/coddy`. Use an agent revision with the `credentials` package, protected remote routes and `sdk/providertransport`. Stock staging rejects revisions without the provider transport SDK. The `prototype` profile applies `mobile.patch` to the older onboarding UI and stages `engine/` as `mobileprobe`. Select a profile with `CODDY_MOBILE_TARGET=stock` or `CODDY_MOBILE_TARGET=prototype`. `SMOKE=1` always selects the prototype. Run `SMOKE=1 ./stage.sh --print-revision` to see its separate pin. An explicit `CODDY_AGENT_SHA` overrides the pin in either profile.
 
+The stock pin is coddy-agent 1.5.76 at `c73ff29ff5ccf351e86e39dd354ddd7c4a56952b`, which includes the portable ZIP UI integration. Stock staging rejects incompatible revisions, including an incompatible explicit `CODDY_AGENT_SHA`; there is no compatibility-warning fallback. The source check is not a substitute for testing.
+
+Coddy Mobile 1.5.76 was released before the native portable ZIP integration. Build this branch or use a later mobile release containing it. CI requires the selected agent commit to be reachable from `coddy-agent/main`. Run the archive regression tests before distribution.
+
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent
 ./build-core.sh test
@@ -37,7 +41,7 @@ SIGNING=unsigned OUT_DIR=/tmp/coddy-unsigned ./android/build.sh
 
 This produces an aligned unsigned APK. Sign a copy with your own appropriate signing key before installing or distributing it. The host checks 16 KiB ELF load alignment, stores native libraries uncompressed and runs `zipalign -P 16`. `REQUIRE_16K=0` disables the alignment check for diagnostics, not a compatible release. The Android guide lists output, SDK, ABI and signing overrides; the core script uses `ANDROID_NDK_HOME`, while the host accepts `ANDROID_NDK_DIR`.
 
-For Google Play, use the [release AAB instructions](android-release.md). The APK path above is not a Play release. Build both native libraries from a fresh stage first. The pinned agent commit must be reachable from `coddy-agent/main` for GitHub Actions. If the agent change is squash-merged, update the pin to the new commit and rerun the tests before publishing this branch.
+For Google Play, use the [release AAB instructions](android-release.md). The APK path above is not a Play release. Build both native libraries from a fresh stage first. The pinned agent commit must be reachable from `coddy-agent/main` for GitHub Actions. After changing the agent pin, rerun the tests before publishing.
 
 ### Android credential storage
 
@@ -107,3 +111,18 @@ The script uninstalls Coddy on the selected simulator. It runs the shared server
 ## Next steps
 
 Read [usage](usage.md) for setup, import and background behavior, and [architecture](architecture.md) for the trust boundaries. Smoke tests do not verify live provider integration or device signing.
+
+### Archive transfer checks
+
+The stock stage runs the JS handoff tests. To run the archive regressions separately from the worktree root:
+
+```sh
+node --test tests/mobile-archive-hook.test.mjs
+go test -race mobile-core/archive_stage.go mobile-core/archive_stage_test.go
+go test engine/import.go engine/import_test.go
+mkdir -p build/zip-picker-test
+javac -d build/zip-picker-test android/src/dev/coddy/mobile/ZipPickerPolicy.java tests/ZipPickerPolicyTest.java
+java -cp build/zip-picker-test dev.coddy.mobile.ZipPickerPolicyTest
+```
+
+On a disposable Android emulator with an integrated stock APK, `python3 tests/android_desktop.py emulator-5554` checks keyboard and mouse import, cancellation and draft retention. Pass `--prototype` for the older direct picker. The stock run requires a core revision with the portable archive PWA dialog.

@@ -60,6 +60,38 @@ class AndroidRecoveryTest(unittest.TestCase):
         self.assertIn('releaseWebView(true)', renderer)
         self.assertIn('recovery_close', renderer)
 
+    def test_archive_requests_end_with_their_webview(self):
+        main = (JAVA / 'MainActivity.java').read_text()
+        release = main.split('private void releaseWebView(', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('completeZipInput(null)', release)
+        self.assertIn('cancelArchiveSave()', release)
+        self.assertLess(release.index('cancelArchiveSave()'), release.index('view.destroy()'))
+
+    def test_document_provider_cannot_stall_turn_monitoring(self):
+        main = (JAVA / 'MainActivity.java').read_text()
+        worker = re.search(r'new TurnMonitor\(this, (\w+)\)', main).group(1)
+        for method in ('dispatchDroppedZip', 'saveArchiveResult', 'onActivityResult'):
+            body = main.split('void ' + method + '(', 1)[1].split('\n    }', 1)[0]
+            self.assertNotIn(worker + '.execute(', body)
+
+    def test_archive_cancellation_never_waits_for_document_provider(self):
+        main = (JAVA / 'MainActivity.java').read_text()
+        cancel = main.split('void cancelArchiveSave(', 1)[1].split('\n    }', 1)[0]
+        self.assertNotIn('synchronized (save)', cancel)
+        self.assertIn('volatile boolean cancelled', main)
+
+    def test_drop_requires_archive_listener_acknowledgement(self):
+        main = (JAVA / 'MainActivity.java').read_text()
+        drop = main.split('void dispatchDroppedZip(', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('cancelable:true', drop)
+        self.assertIn('R.string.import_update', drop)
+
+    def test_touch_import_stays_available_except_during_recovery(self):
+        main = (JAVA / 'MainActivity.java').read_text()
+        mode = main.split('private void updateInputMode(', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('importBar.setVisibility(statusView == null ? View.VISIBLE : View.GONE)', mode)
+        self.assertNotIn('setOnLongClickListener', mode)
+
     def test_non_get_document_failure_has_an_exit_instead_of_resubmitting(self):
         main = (JAVA / 'MainActivity.java').read_text()
         failure = main.split('private void pageFailure(', 1)[1].split('private void showStarting', 1)[0]

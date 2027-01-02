@@ -39,7 +39,7 @@ Provider consent and configuration are handled by the stock mobile runtime and i
 
 Choose **Background options > Enable alerts** during a turn for local notifications about completion, failure, questions and permission requests. The system prompt no longer interrupts setup. See [Background work on iPhone](../docs/usage.md#background-work-on-iphone).
 
-To import a project, open a ZIP in Files and choose Coddy from the share/open menu, or long-press the Coddy home-screen icon and choose Import ZIP. The selected archive must be at most 20 MiB. The app copies it into its private root as `import.zip` and asks the core to extract it into `project/import-...`; an alert reports the resulting folder or an error. Extraction and archive validation are handled by the core.
+Choose **History filter > Import project** in the shared UI, open a ZIP in Files and choose Coddy, or long-press the Coddy app icon and choose Import ZIP. Export a project from **Export project** in the project or folder heading **⋮** menu. Opening a ZIP from Files stages up to 20 MiB locally and opens the same owner confirmation as the shortcut. Choosing a ZIP from that dialog uses the WebKit document input. Project, session and source ZIPs are routed by the selected agent, not unpacked by the iOS shell. The app hands exported ZIPs to Files and reports completion only after the picker confirms the destination. See [ZIP transfer](../docs/usage.md#import-or-save-a-zip).
 
 ## Optional status widget
 

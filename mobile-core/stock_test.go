@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/external/swarm"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	serveupdates "github.com/EvilFreelancer/coddy-agent/internal/serve/updates"
 )
 
@@ -289,5 +291,88 @@ agent:
 	call("GET", catalog, "", 403, "")
 	if got := catalogs.Load(); got != beforeWithdrawal {
 		t.Fatalf("provider received %d model requests after withdrawal", got-beforeWithdrawal)
+	}
+}
+
+func TestMobileArchiveRequiresLocalHostSession(t *testing.T) {
+	const host = "127.0.0.1:12345"
+	srv := &mobileRuntime{mobileReply: mobileReply{Token: "fixture-mobile-owner"}, archives: newArchiveStage(t.TempDir())}
+	t.Cleanup(func() { srv.archives.mu.Lock(); defer srv.archives.mu.Unlock(); srv.archives.cleanup() })
+	handler := srv.guard(host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("forwarded native stage request") }))
+	for _, c := range []struct {
+		host, origin, token string
+		want                int
+	}{
+		{host, "http://" + host, "", 403},
+		{host, "https://example.invalid", srv.Token, 403},
+		{"localhost:12345", "", srv.Token, 403},
+		{host, "http://" + host, srv.Token, 204},
+	} {
+		req := httptest.NewRequest("POST", "http://"+c.host+"/coddy/mobile/archive?id=0123456789abcdef0123456789abcdef", nil)
+		req.Header.Set("Origin", c.origin)
+		if c.token != "" {
+			req.AddCookie(&http.Cookie{Name: "coddy_mobile", Value: c.token})
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != c.want {
+			t.Fatalf("%s / %s: got %d, want %d", c.host, c.origin, w.Code, c.want)
+		}
+	}
+}
+
+func TestMobileGuardMarksOnlyInfoCopyAndRemoteRequests(t *testing.T) {
+	previous := llm.MobileProviderConsent.Load()
+	llm.SetMobileProviderConsent(false)
+	defer llm.SetMobileProviderConsent(previous)
+
+	const addr = "127.0.0.1:12345"
+	srv := &mobileRuntime{mobileReply: mobileReply{Token: "fixture"}, host: &credentials.Host{}, consent: &providerConsent{demo: true}}
+	for _, tc := range []struct {
+		path   string
+		marked bool
+	}{
+		{"/coddy/info", true},
+		{"/coddy/info/other", false},
+		{"/coddy/projects/project-1/copy", true},
+		{"/coddy/remotes/remote-1/copy", true},
+		{"/coddy/projects/project-1/copy/extra", false},
+		{"/coddy/projects//copy", false},
+		{"/coddy/projects/project-1/other", false},
+		{"/coddy/projects/project-1/nested/copy", false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest("POST", "http://"+addr+tc.path, nil)
+			req.AddCookie(&http.Cookie{Name: "coddy_mobile", Value: srv.Token})
+			ctx := req.Context()
+			called := false
+			srv.guard(addr, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				called = true
+				if got := r.Context() != ctx; got != tc.marked {
+					t.Errorf("host authentication marked = %v, want %v", got, tc.marked)
+				}
+			})).ServeHTTP(httptest.NewRecorder(), req)
+			if !called {
+				t.Fatal("request was not forwarded")
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		consent bool
+		cookie  string
+	}{
+		{"without consent", false, srv.Token}, {"without session", true, "wrong"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv.consent.demo = tc.consent
+			req := httptest.NewRequest("POST", "http://"+addr+"/coddy/projects/project-1/copy", nil)
+			req.AddCookie(&http.Cookie{Name: "coddy_mobile", Value: tc.cookie})
+			w := httptest.NewRecorder()
+			srv.guard(addr, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("forwarded unauthenticated request") })).ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("got %d, want 403", w.Code)
+			}
+		})
 	}
 }
