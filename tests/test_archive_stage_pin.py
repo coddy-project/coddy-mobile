@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ArchiveStagePin(unittest.TestCase):
-    def test_explicit_ci_pin_keeps_the_same_compatibility_policy(self):
+    def test_missing_archive_integration_always_stops_stock_staging(self):
         # build.yaml resolves the pin first, then exports it as CODDY_AGENT_SHA.
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp, 'git')
@@ -29,8 +29,7 @@ esac
             for revision in ['', pin, 'f' * 40]:
                 env['CODDY_AGENT_SHA'] = revision
                 result = subprocess.run(['bash', stage], env=env, capture_output=True, text=True)
-                if revision and revision != pin:
+                with self.subTest(revision=revision or 'default'):
+                    self.assertNotEqual(result.returncode, 0)
                     self.assertNotIn('reached-extraction', result.stderr)
-                else:
-                    self.assertIn('reached-extraction', result.stderr)
-                self.assertIn('lacks portable ZIP integration', result.stderr)
+                    self.assertIn('lacks portable ZIP integration', result.stderr)

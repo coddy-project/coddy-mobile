@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy policy for Coddy Mobile</title>
+  <meta name="description" content="What stays on your device, what a remote agent or AI provider receives and how to delete your data." />
+  <meta name="theme-color" content="#9333ea" />
+  <link rel="canonical" href="https://coddy.dev/privacy/mobile/" />
+  <link rel="icon" href="/assets/coddy-favicon.svg?v=2" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css?v=29" />
+  <link rel="stylesheet" href="/privacy/privacy.css" />
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebPage","url":"https://coddy.dev/privacy/mobile/","name":"Privacy policy for Coddy Mobile","inLanguage":"en"}
+  </script>
+</head>
+<body>
+  <div class="privacy shell-width">
+    <header>
+      <a class="logo" href="/" aria-label="Coddy Agent home"><img class="logo-wordmark" src="/assets/coddy-logo-wordmark.svg?v=2" width="188" height="56" alt="Coddy Agent" /></a>
+      <a href="../">All privacy policies</a>
+    </header>
+    <main>
+      <h1>Privacy policy for Coddy Mobile</h1>
+      <p class="updated">Last updated <time datetime="2026-12-31">31 December 2026</time></p>
+      <p>This policy covers Coddy Mobile for Android (<code>dev.coddy.mobile</code>) and iOS from the Coddy Project. You do not need a Coddy account. By default the agent runs on your device and connects directly to the AI provider you choose. On Android you can instead connect to a remote agent.</p>
+      <h2>Connecting a provider</h2>
+      <p>Choose a provider and enter an API key or use a sign-in method it supports. If you choose web sign-in, Coddy opens the provider's page in your browser. Check the server address before connecting, especially if you use a custom endpoint.</p>
+      <p>Coddy asks for your consent before you connect. Signing in or fetching the model list can send credentials to your provider before your first chat message. The provider also receives your IP address and connection information, such as the time of the request. You can withdraw consent in settings. This does not erase data the provider already holds, revoke your credentials or affect reports you send to GitHub.</p>
+      <h2 id="android-remote">Remote agents on Android</h2>
+      <p>If you choose a remote agent, its operator receives your server bearer token and can access messages, attachments, conversation history, tool requests and results, and other data you send to or access on that server. The remote agent uses its own workspace, provider and configuration. Its operator and provider handle data under their own policies; check them before connecting. The app asks for native confirmation of the server address. Disconnecting stops using that remote but does not erase data already sent or revoke the token.</p>
+      <p>Choose Session only for a new connection, or Remember to save it on a device with protected storage enabled. The WebView keeps connection details and an opaque route, not a saved bearer token. Disconnect stops monitoring. Forget server removes local connection records for that address. Revoke the token on the server to prevent further use.</p>
+      <h2>Projects and conversations</h2>
+      <p>When you select a ZIP file, Coddy extracts a copy into the app's private storage. Importing the archive does not send it to a model. Each import gets a folder in the same workspace. The agent can read files from more than one import in a conversation.</p>
+      <p>To generate replies and propose changes, Coddy sends the provider your prompt, conversation context and tool results. These can include file names, paths, source code, entire files and personal information in those files. A multimodal model can also read images, including images inside an imported ZIP. The provider returns answers and requests for tool actions. Local agents edit the copy on the device. Remote agents edit files on the server.</p>
+      <p>Only use files you have permission to share. Keep passwords, private keys and confidential material out of prompts and projects. Your provider and any model services it uses process requests under their own terms.</p>
+      <h2>Device storage and notifications</h2>
+      <p>Coddy stores settings, account files, projects and chat history in the app's private directory. On Android, session-only credentials expire when the app process exits. If you choose Save on device, Coddy encrypts provider keys, sign-in and refresh credentials and saved remote tokens with a key protected by Android Keystore. This protection does not cover chats, projects or secrets you paste into them. When upgrading from an older test build, revoke the old credentials and enter new ones. On iOS, API keys can still appear in plain text in <code>config.yaml</code>. For testing, use a separate key with a spending limit.</p>
+      <p>If you enable notifications, the app can tell you when a task finishes or needs input. The status widget displays the last known task state. These notices do not include prompts or replies. Android can run a foreground service to monitor a task you started.</p>
+      <p>Coddy Mobile does not sell personal data or use your prompts or files for advertising. Local agent model requests go directly to the provider, not through the Coddy Project. A remote agent sends model requests using its own provider configuration.</p>
+      <h2>Reports to the Coddy Project</h2>
+      <p>In Settings, tap Report a bug to contact the Coddy Project. The app warns you that your report will be public. Only when you confirm does the app open <code>https://github.com/coddy-project/coddy-mobile/issues/new</code> in a separate embedded WebView. Nothing is sent on its own, and the issue form is not prefilled with your chat history, the answer or your API keys. Your AI provider is not involved.</p>
+      <p>No GitHub content loads until you open the report. When the page opens, GitHub receives your IP address, connection data and cookies. On Android 8, GitHub cookies may remain stored after the WebView closes. On iOS the WebView uses nonpersistent storage.</p>
+      <p>Posting the issue requires a GitHub account. The issue text and your GitHub user name are public. Keep passwords, keys and personal details out of the issue, and do not file a public issue about a private matter; ask for a private contact channel under Contact instead. To remove content you posted, contact GitHub under the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>.</p>
+      <h2>Retention and deletion</h2>
+      <p>Local projects, history and settings have no automatic expiry. To erase them on Android, clear the app's storage in system settings or uninstall it. On iOS, choose Delete App rather than Offload App. Removing the app does not remove your original ZIP file.</p>
+      <p>Revoke the API key with your provider to stop further use of that key. Removing local data does not delete requests already sent. Contact your provider about its retention periods and deletion options.</p>
+      <h2>Contact</h2>
+      <p>For privacy questions, <a href="https://github.com/coddy-project/coddy-mobile/issues">contact the Coddy Mobile maintainers on GitHub</a>. Issues are public. Do not post personal details, API keys, code or chat logs. For a private inquiry, ask for a private contact channel without describing the issue in public.</p>
+    </main>
+  </div>
+</body>
+</html>

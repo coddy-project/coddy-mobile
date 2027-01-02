@@ -30,6 +30,7 @@ const (
 type providerConsent struct {
 	mu          sync.Mutex
 	withdrawals uint64
+	onChange    func()
 	legacy      string
 	decision    string
 	pending     string
@@ -150,6 +151,13 @@ func writeConsentRecord(path, contents string) error {
 func (c *providerConsent) allowed() bool { return c.demo || llm.MobileProviderConsent.Load() }
 
 func (c *providerConsent) set(accepted bool) error {
+	// Publish before unlocking, even on a failed withdrawal that blocks sends.
+	wasAllowed := c.allowed()
+	defer func() {
+		if c.onChange != nil && wasAllowed != c.allowed() {
+			c.onChange()
+		}
+	}()
 	record, state := refusalRecord, consentRefused
 	if accepted {
 		switch c.state {

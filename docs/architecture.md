@@ -14,9 +14,11 @@ Only the Android emulator smoke build uses the restricted prototype engine, sele
 
 The stock stage copies `mobile-core/` into the staged `cmd/coddy` and applies `mobile-core/host.patch`; `tests/mobile-stock.sh` fails staging if the overlaid provider, onboarding, settings or serve sources diverge from the pinned agent revision. Both hosts call the C ABI `CoddyCall(root, request)` with UTF-8 JSON and free the returned C string: Android links the Go shared library through a JNI shim, iOS links the Go archive. Startup runs off the UI thread.
 
+After that source check, [the mobile overlay](../mobile-core/no-self-update.patch) omits the standalone binary updater and its local HTTP routes. A versioned agent otherwise checks GitHub Releases on startup, before the user opens a report or makes a provider decision. Update the app package to replace its embedded library. This does not change a remote server's update policy.
+
 The runtime confines `HOME`, `TMPDIR` and `CODDY_HOME` to the app-private root, creates `project/` and `coddy/`, starts one server per process on a random `127.0.0.1` port and returns the URL and a fresh session token. Repeated starts for the same root and storage mode return the existing endpoint. A running core rejects a different root, a storage-mode change or a reset. The host installs the token as a host-only, HttpOnly, SameSite Strict cookie and loads the shared Coddy PWA. Both platforms request `lang=ru` when the primary device language is Russian and `lang=en` otherwise. The token is not passed to page JavaScript. The Android WebView uses a restricted native prompt for remote connections. It has no general-purpose JavaScript interface.
 
-A wrapper around the server checks the cookie, Host, Origin and cross-site fetch metadata and sets referrer and cache response headers. The runtime reports turn status for native polling through the `status` operation. Cookies are not port-scoped. The host and server checks have not been independently audited. Recheck the overlay and provider transport coverage when updating the pinned upstream revision.
+A wrapper around the server checks the cookie, Host, Origin and cross-site fetch metadata and sets referrer and cache response headers. The runtime reports turn status to the native host through the `status` operation. Cookies are not port-scoped. The host and server checks have not been independently audited. Recheck the overlay and provider transport coverage when updating the pinned upstream revision.
 
 ## Prototype smoke engine
 
@@ -51,7 +53,7 @@ The local consent endpoint stays on the embedded origin even when Android select
 
 In Settings, **Report a bug** warns that GitHub issues are public. After an explicit tap on **Open GitHub**, the native host intercepts the exact local link `/coddy/mobile/open-report`. The Go server refuses that path and has no reporting API. A separate WebView opens the fixed `https://github.com/coddy-project/coddy-mobile/issues/new` URL without a referrer from the chat or any query parameters. Main-frame navigation in the reporting window is limited to GitHub over HTTPS. The chat WebView keeps its loopback restrictions. GitHub handles sign-in and public issue creation. Coddy does not read the form or know whether an issue was submitted.
 
-The bundled policy is `mobile-ui/mobile-policy.txt`. When the disclosure changes, coordinate an update to the separately maintained English website policy as well. For a new recipient or scope, update both localized summaries and increment the disclosure version in `engine/consent.go` (including the record) and `mobile-ui/MobilePrivacy.tsx`. Test both a fresh install and an upgrade from a previous decision.
+The bundled policy is `mobile-ui/mobile-policy.txt`. When the disclosure changes, coordinate an update to the separately maintained English website policy and [compare both published URLs](play-review.md#compare-the-policies). For a new recipient or scope, update both localized summaries and increment the disclosure version in `engine/consent.go` (including the decision records) and `mobile-ui/MobilePrivacy.tsx`. Test both a fresh install and an upgrade from a previous decision.
 
 ## Storage and key lifecycle
 
@@ -75,15 +77,21 @@ On iOS, the chat WKWebView uses a nonpersistent cookie store. WebKit content rul
 
 ## Status, background execution and widgets
 
-The runtime's native `status` operation returns an active flag, revision and event, without session IDs, paths, prompts or answers. Native code polls the snapshot rather than reading the transcript. Events can be missed between polls.
+The runtime's native `status` operation returns an active flag, revision and event, without session IDs, paths, prompts or answers. The stock core adds two native-only counters. `run` is nonzero only during a single uninterrupted running interval. A prompt, overlapping turn or consent change invalidates that interval. `steps` counts `completed` updates on the live tool stream during the interval, including automatic context compaction. It is an event count, not a count of unique tools. Neither field appears in the HTTP response.
+
+The native `watchStatus` operation returns a nonblocking, close-on-exec read descriptor for the current process. The host subscribes before taking its first snapshot. A byte means the snapshot may have changed, not that a particular event occurred. A full pipe already has a wake pending. Replacing the subscription or stopping the server closes the writer. Rapid transitions can coalesce. No webhook, network listener or transcript access is involved.
+
+On iOS the host uses a dispatch source, falling back to the timer for older cores. The [iOS 26 continued task](../ios/README.md#background-execution) reports completed steps against the allowance shown before the user opts in. It does not estimate the percentage of the conversation completed.
 
 The native bridge reads the same in-process snapshot as `GET /coddy/attention`. A pending HTTP permission takes priority over a question, then a running turn. The last turn to finish sets the terminal state.
 
-When Android switches to an approved remote, the activity and foreground service poll that server's `/coddy/attention` with its bearer token instead of asking the embedded core. The snapshot covers the whole server. The monitor resolves the token over JNI for the approved route on each poll, rejects redirects and ignores responses from a previous connection. The widget only stores local state. iOS uses the embedded agent.
+When Android switches to an approved remote, the activity or foreground service polls that server's `/coddy/attention` with its bearer token instead of asking the embedded core. The snapshot covers the whole server. The monitor resolves the token over JNI for the approved route on each poll, rejects redirects and ignores responses from a previous connection. The widget only stores local state. iOS uses the embedded agent.
 
-Android polls while visible and starts a foreground service on detecting an active turn. The service polls until completion, error or a ten-minute deadline; OS restrictions and process termination can prevent completion. iOS asks UIKit for finite background time while work is active; suspension or expiration can interrupt it. Notifications report generic state, not turn content. Neither platform guarantees completion or notifications, starts work unattended or resubmits interrupted turns.
+On Android the visible activity offers a watch when it sees active work. After the user opts in and enables notifications, the activity checks the source, revision and activity again. With a supporting local core, one process-wide pipe signals changes. The host checks the current snapshot after subscribing and after a wake. Remote agents and cores without this operation still use polling. The non-sticky foreground service takes over status reads until inactivity, loss of contact or notification access, user stop, a source change, or the original ten-minute deadline. Its immutable stop action targets a private receiver and carries a random identifier for this watch only. It cannot cancel a turn or stop a later watch. A killed process cannot resume monitoring on its own.
 
-Android's widget shows a snapshot updated by the app or service and does not poll itself. The optional iOS widget receives only a state label and timestamp through an App Group and depends on WidgetKit scheduling. Both can show stale information and open the app rather than running their own engine.
+iOS asks UIKit for finite background time while work is active; suspension or expiration can interrupt it. Notifications report generic state, not turn content. Neither platform guarantees completion or notifications, starts work unattended or resubmits interrupted turns.
+
+Android's widget caches a local event and sample time. The app or service updates it when the event changes or the sample is at least a minute old. The widget never polls. The optional iOS widget receives only a state label and timestamp through an App Group and depends on WidgetKit scheduling. Both can show stale information and open the app rather than running their own engine.
 
 ### Native archive transfer
 

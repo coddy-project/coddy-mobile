@@ -1,0 +1,19 @@
+--- a/internal/session/attention.go
++++ b/internal/session/attention.go
+@@ -19,2 +19,3 @@
+-	state                         AttentionSnapshot
++	state                         AttentionSnapshot
++	mobile                        mobileProgress
+ }
+@@ -35 +36,2 @@
+-	*counter += delta
++	*counter += delta
++	a.mobile.changed()
+--- a/external/httpserver/bridge.go
++++ b/external/httpserver/bridge.go
+@@ -227 +227,4 @@
+-func (s *Sender) SendSessionUpdate(_ string, update interface{}) error {
++func (s *Sender) SendSessionUpdate(_ string, update interface{}) error {
++	if u, ok := update.(acp.ToolCallStatusUpdate); ok && u.Status == "completed" && s.attention != nil {
++		s.attention.MobileStep()
++	}

@@ -16,6 +16,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/external/swarm"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	serveupdates "github.com/EvilFreelancer/coddy-agent/internal/serve/updates"
 )
 
 func TestMobileStockServe(t *testing.T) {
@@ -26,6 +27,10 @@ func TestMobileStockServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.stop()
+	// The embedded host must not register the standalone updater, even in dev builds.
+	if serveupdates.Updates() != nil {
+		t.Error("embedded server started the binary updater before consent")
+	}
 	client := &http.Client{Timeout: 10 * time.Second}
 	get := func(path string, auth bool, status int) []byte {
 		t.Helper()
@@ -67,6 +72,7 @@ func TestMobileStockServe(t *testing.T) {
 		}
 	}
 	decide("true")
+	get("coddy/update", true, http.StatusNotFound)
 	get("coddy/onboarding/status", true, 200)
 	get("coddy/providers/codex/codex-auth", true, 200)
 	get("coddy/providers/neuraldeep/neuraldeep-auth", true, 200)

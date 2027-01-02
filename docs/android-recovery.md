@@ -1,6 +1,6 @@
 # Android startup and recovery
 
-The stock app first asks how to store provider credentials. **Session only** keeps them until the process exits. **Save on device** uses Android Keystore. Neither choice gives providers permission to receive data. Provider consent is a separate step in the web UI. The Android notification permission is also separate and can be declined without blocking chat setup. To grant it later, use Android's app settings.
+The stock app first asks how to store provider credentials. **Session only** keeps them until the process exits. **Save on device** uses Android Keystore. Neither choice gives providers permission to receive data. Provider consent is a separate step in the web UI. Android asks for notification permission only when you choose [background monitoring](usage.md#background-work-and-notifications). You can decline and keep using chat.
 
 ## If the app can't open
 

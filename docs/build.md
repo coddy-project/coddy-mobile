@@ -8,16 +8,9 @@ Install Go 1.27.5, Node.js 26 with npm, Git, Bash and `patch`. Run `./stage.sh -
 
 The default `stock` profile builds both apps from `mobile-core/` and the upstream `cmd/coddy`. Use an agent revision with the `credentials` package, protected remote routes and `sdk/providertransport`. Stock staging rejects revisions without the provider transport SDK. The `prototype` profile applies `mobile.patch` to the older onboarding UI and stages `engine/` as `mobileprobe`. Select a profile with `CODDY_MOBILE_TARGET=stock` or `CODDY_MOBILE_TARGET=prototype`. `SMOKE=1` always selects the prototype. Run `SMOKE=1 ./stage.sh --print-revision` to see its separate pin. An explicit `CODDY_AGENT_SHA` overrides the pin in either profile.
 
-The current stock pin `c6b248e5e4553a894a48f429472b210080895fef` predates the portable ZIP UI integration. Staging this pin, including the SHA resolved by CI, prints a warning and produces a compatibility build: native portable ZIP import and save are unavailable. Android and iOS show an informative missing-core alert when the import event is unhandled. Stock staging rejects a different revision unless it has the import listener and both project and session save hooks. The check is a source compatibility safeguard, not a substitute for testing.
+The stock pin is coddy-agent 1.5.76 at `c73ff29ff5ccf351e86e39dd354ddd7c4a56952b`, which includes the portable ZIP UI integration. Stock staging rejects incompatible revisions, including an incompatible explicit `CODDY_AGENT_SHA`; there is no compatibility-warning fallback. The source check is not a substitute for testing.
 
-After the agent change is merged into `coddy-agent/main`, fetch that branch and choose the actual merged commit containing the hooks. For example, with the local checkout updated to a compatible main commit:
-
-```bash
-export CODDY_AGENT_SHA=$(git -C "$CODDY_AGENT" rev-parse origin/main)
-SOURCE=$(./stage.sh) && export SOURCE
-```
-
-Verify that commit contains the integration and run the archive regression tests before distribution. Do not use an unmerged PR revision for CI; CI requires the selected agent commit to be reachable from `coddy-agent/main`.
+Coddy Mobile 1.5.76 was released before the native portable ZIP integration. Build this branch or use a later mobile release containing it. CI requires the selected agent commit to be reachable from `coddy-agent/main`. Run the archive regression tests before distribution.
 
 ```sh
 export CODDY_AGENT=/absolute/path/to/coddy-agent
@@ -48,7 +41,7 @@ SIGNING=unsigned OUT_DIR=/tmp/coddy-unsigned ./android/build.sh
 
 This produces an aligned unsigned APK. Sign a copy with your own appropriate signing key before installing or distributing it. The host checks 16 KiB ELF load alignment, stores native libraries uncompressed and runs `zipalign -P 16`. `REQUIRE_16K=0` disables the alignment check for diagnostics, not a compatible release. The Android guide lists output, SDK, ABI and signing overrides; the core script uses `ANDROID_NDK_HOME`, while the host accepts `ANDROID_NDK_DIR`.
 
-For Google Play, use the [release AAB instructions](android-release.md). The APK path above is not a Play release. Build both native libraries from a fresh stage first. The pinned agent commit must be reachable from `coddy-agent/main` for GitHub Actions. If the agent change is squash-merged, update the pin to the new commit and rerun the tests before publishing this branch.
+For Google Play, use the [release AAB instructions](android-release.md). The APK path above is not a Play release. Build both native libraries from a fresh stage first. The pinned agent commit must be reachable from `coddy-agent/main` for GitHub Actions. After changing the agent pin, rerun the tests before publishing.
 
 ### Android credential storage
 
@@ -56,7 +49,13 @@ Use a disposable emulator and a stock debug build. Run `OUT_DIR=$PWD/build/devic
 
 ### Android provider consent
 
-Build the stock core with `./build-core.sh android`, package it with `./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Grant notification permission to avoid the system prompt. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, selects device storage, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
+Build the stock core with `./build-core.sh android`, package it with `./android/build.sh`, and use a disposable API 34+ emulator with a fresh installation. Run `python3 tests/android_privacy.py emulator-5580` with its actual serial. This changes the app locale to Russian, selects device storage, opens the offline policy, declines, revisits the choice, accepts, and checks that the provider picker opens again after a restart. No provider key is needed. The script does not reset app data.
+
+### Android monitoring
+
+On a disposable English API 33+ emulator with a fresh stock APK and no notification grant, run `python3 -B tests/android_monitoring.py emulator-5676` with the actual serial. It chooses **Session only** and checks that the provider consent screen opens without a notification prompt. Then open a long synthetic turn, local or on a confirmed remote. Keep Coddy visible, with the turn active for the whole test. Append `--active deny` to exercise the system refusal and check that the service stays off. Dismiss the explanation. With a fresh grant prompt, `--active allow` grants permission, verifies foreground promotion, stops monitoring in the app and checks that it stays off. With notifications enabled, use `--active stop` for the in-app button or `--active notification` for the system notification. The latter presses Home and opens the shade. Expand the Coddy card if Android collapsed it. It checks the stock Android 16 System UI layout and returns to the running turn. These flags operate the UI on the named emulator.
+
+Run `python3 -B -m unittest discover -s tests -p 'test_*.py'` for the offline transport and ownership tests. Use the [review checklist](play-review.md#foreground-service-declaration) for the remaining device checks.
 
 ### Android smoke test
 

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 profile=${CODDY_MOBILE_TARGET:-stock}
 if [[ ${SMOKE:-0} == 1 ]]; then profile=prototype; fi
 case $profile in
-    stock) pin=c6b248e5e4553a894a48f429472b210080895fef ;;
+    stock) pin=c73ff29ff5ccf351e86e39dd354ddd7c4a56952b ;;
     # The emulator profile still applies mobile.patch to the older onboarding UI.
     prototype) pin=586762712c49423bdee76cfcd1edfdd2679ceaff ;;
     *) echo 'Unknown mobile profile' >&2; exit 2 ;;
@@ -38,12 +38,8 @@ if [[ $profile == stock ]]; then
         fi
     done
     if (( ${#missing[@]} )); then
-        if [[ $revision == "$pin" ]]; then
-            echo "WARNING: stock agent revision $revision lacks portable ZIP integration (${missing[*]}). Compatibility build only: native ZIP import and save are unavailable; update to a merged compatible agent revision." >&2
-        else
-            echo "Agent revision $revision lacks portable ZIP integration (${missing[*]}); choose a compatible merged revision for CODDY_AGENT_SHA." >&2
-            exit 1
-        fi
+        echo "Agent revision $revision lacks portable ZIP integration (${missing[*]}); choose a compatible merged revision for CODDY_AGENT_SHA." >&2
+        exit 1
     fi
 fi
 mkdir -p build
@@ -60,19 +56,22 @@ if [[ $profile == stock ]]; then
     done
     git -C "$agent" archive "$revision" cmd/coddy credentials | tar -xf - -C "$stage"
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/host.patch
-    for overlay in mobile-core/auth/auth.patch mobile-core/remote/remote.patch mobile-core/remote-ui.patch; do
+    for overlay in mobile-core/progress.patch mobile-core/auth/auth.patch mobile-core/remote/remote.patch mobile-core/remote-ui.patch; do
         (cd "$stage" && patch -p1 -F0 -f >&2) < "$overlay"
     done
     cp mobile-core/auth/*.go "$stage/internal/llm/"
     cp mobile-core/remote/*.go "$stage/external/httpserver/"
     cp mobile-core/http.go "$stage/external/httpserver/mobile_host.go"
-    cp mobile-core/attention.go "$stage/external/httpserver/mobile_attention.go"
+    cp mobile-core/attention.go "$stage/internal/session/mobile_attention.go"
+    cp mobile-core/progress_test.go "$stage/external/httpserver/mobile_progress_test.go"
     cp mobile-core/attention_test.go "$stage/cmd/coddy/mobile_attention_test.go"
     cp engine/{import,consent,consent_test}.go "$stage/cmd/coddy/"
     cp -R mobile-core/mobilevault "$stage/internal/"
     cp mobile-core/{stock,stock_test,vault,vault_test,archive_stage,archive_stage_test}.go "$stage/cmd/coddy/"
     cp mobile-core/{provider_policy,provider_policy_test,provider_transport_*}.go "$stage/cmd/coddy/"
     bash tests/mobile-stock.sh "$stage" "$revision" >&2
+    # The app package owns updates. The binary updater would contact GitHub before consent.
+    (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/no-self-update.patch
     # Keep upstream provider/setup behavior, adding only mobile policy copy.
     (cd "$stage" && patch -p1 -F0 -f >&2) < mobile-core/provider-transport-ui.patch
 else

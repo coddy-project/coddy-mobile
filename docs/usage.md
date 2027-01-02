@@ -41,23 +41,33 @@ If Forget reports a storage error, the app has stopped monitoring the address bu
 
 Use a mobile build containing the portable archive UI and an agent that supports it. A session ZIP contains chat data, not a checkout. A project ZIP can include chats and sources; plain source ZIPs contain files only. ZIP exports are not encrypted. Check what is included before saving or sharing.
 
-The current default stock build uses agent revision `c6b248e5e4553a894a48f429472b210080895fef`, which lacks that UI integration. Its native portable ZIP import and save are unavailable, and an unhandled import displays a missing-core alert. See the [build instructions](build.md) for selecting a compatible merged agent revision.
+Coddy Mobile 1.5.76 predates native portable ZIP support, even though its agent supports it. Use a newer mobile build containing the integration. See the [build instructions](build.md).
 
-1. On Android, tap **Import ZIP**. On a keyboard, use **Ctrl+O**. You can also drop one ZIP on the import bar if the file manager grants read access. Long-press still selects text or opens the normal context menu.
+1. In the shared UI, choose **History filter > Import project**. On Android, you can also tap the toolbar **Import ZIP** or use **Ctrl+O** on a keyboard. You can also drop one ZIP on the import bar if the file manager grants read access. Long-press still selects text or opens the normal context menu.
 2. On iOS, use **Import ZIP** on the app icon, or open a ZIP in Files and choose Coddy. Tap the **ZIP archive** field in the import dialog to open the system picker.
 3. Check the owner in the dialog before uploading. The owner is the local agent or the approved remote selected for the transfer. Opening the dialog or dropping a file does not send it to the remote agent. Confirm only if the owner is correct, then review the detected archive type and follow the import steps.
 
-To export, open the relevant project or session export action, check the preview and confirm the export. Choose a destination in Android's document picker or iOS Files. Saving completes after the system handoff succeeds. To share the archive, use the saved file's Share action. If you cancel during a write, storage runs low or the transfer is interrupted, the document provider may leave an incomplete file. Check the destination and retry with a new filename. Coddy does not delete documents from the provider. The native save limit is 256 MiB; import limits depend on the receiving agent. Dropped files and ZIPs opened directly in the iOS shell are capped at 20 MiB.
+To export a project, choose **Export project** from the project or folder heading **⋮** menu, check the preview and confirm the export. Choose a destination in Android's document picker or iOS Files. Saving completes after the system handoff succeeds. To share the archive, use the saved file's Share action. If you cancel during a write, storage runs low or the transfer is interrupted, the document provider may leave an incomplete file. Check the destination and retry with a new filename. Coddy does not delete documents from the provider. The native save limit is 256 MiB; import limits depend on the receiving agent. Dropped files and ZIPs opened directly in the iOS shell are capped at 20 MiB.
 
-The Android prototype retains the legacy source-only ZIP import used by its smoke tests. It refuses root `manifest.json` even if malformed. Do not use prototype imports for portable project or session archives.
+The Android smoke prototype imports sources only. It rejects a root `manifest.json` even if malformed. Its limits are 20 MiB compressed, 100 MiB extracted, 32 MiB per file, 10,000 entries and 512 bytes per path. For files over 1 MiB it also rejects a compression ratio of 101:1 or higher. Use the stock app for project and session archives.
+
+## Background work on iPhone
+
+On iPhone, start a turn and tap **Background options** above the chat. **Enable alerts** asks for notification access. If you decline, the chat still works. You can change the permission in Settings. Coddy can alert you about a question, a permission request, completion or failure without showing the conversation.
+
+On iOS 26 or later, choose **Continue in background** while one local turn is running. If iOS accepts the request, its system activity counts up to 20 completed steps from the moment you opt in. Each completion reported by the tool stream counts, including automatic context compaction and work before you switch apps. This is a limit on the background request, not an estimate of the work left. Waiting for the model does not advance it. The request ends when the turn ends, another turn overlaps, Coddy needs your input, or iOS withdraws the time. Reopen Coddy to answer. **Stop background mode** releases the request. Use **Stop** in the chat to cancel the turn itself.
+
+On iOS 17 and 18, or when the longer mode is unavailable, Coddy can only request a short time to finish. iOS can suspend the app or end the process. Reopen the chat to check the result. See the [iOS guide](../ios/README.md#background-execution) for build and device checks.
 
 ## Background work and notifications
 
-On Android, the app can post generic notifications for a question, permission request, completed turn, or failed turn. When the app sees an active turn on the selected agent, it can monitor that agent in the background for up to 10 minutes. Allow notifications in Android settings. The app must see the turn while open before background monitoring can start.
+On Android, start a turn and keep the app open until **Monitor in background** appears above the chat. Tap it, choose **Start monitoring** and allow notifications if Android asks. Wait for the ongoing notification before switching apps. If you leave immediately, Android may never see the active turn. If you decline, chat still works. Enable notifications for Coddy and the **Coddy turns** channel in Android settings, then start monitoring again.
 
-Remote monitoring requires a bearer token and an agent that supports `/coddy/attention`. Without a token, the app can forward unauthenticated requests but does not monitor remote turns. Older agents can still be used in the app, but Android won't notify you about their turns. Remote polling sends the bearer token only to the approved origin and reads an attention status without conversation text or session IDs. The native monitor requests the current token for each poll and stops following the old agent when you disconnect or switch servers.
+The watch covers activity across the selected agent, including other chats. It can notify you of a question, a permission request, completion, or failure or cancellation. Open the chat to respond. Notifications contain no conversation text. **Stop monitoring** in the notification or above the chat ends the watch. To cancel work, use **Stop** in the chat.
 
-Do not rely on work completing or notifications arriving after the app leaves the foreground. Platform behavior depends on the build and operating system. Reopen the app to check the conversation.
+A watch lasts up to 10 minutes from its first start. Stopping and restarting it during the same observed activity does not reset that limit. Loss of contact, switching servers or Android ending the process can interrupt it sooner. If Android recreates the activity, reconnect to the remote agent before starting a new watch. Short events can fall between polls. The app cannot wake a terminated process, replay missed alerts or guarantee that local work continues.
+
+For remote alerts, connect with a bearer token to an agent that supports `/coddy/attention`. Older agents and connections without a token can still support chat. Tap the status above the chat for details and choose **Check again** after fixing the connection. Android sends the token only to the approved origin and stops polling it on disconnect or a server change.
 
 ## Home screen
 
@@ -69,6 +79,6 @@ The launcher uses the Coddy ring. On Android the launcher applies its own shape.
 
 ## Status widgets
 
-The app has Android and optional iOS status widgets. Their snapshots can become stale; they do not run an independent agent. Verify widget behavior on the build and device in use.
+The app has Android and optional iOS status widgets. Android shows the last local snapshot and its sample time, even while connected to a remote. Both widgets can become stale; they do not run an independent agent. Verify widget behavior on the build and device in use.
 
 See the [Android guide](../android/README.md), [iOS guide](../ios/README.md), and [build instructions](build.md) for platform setup and testing.

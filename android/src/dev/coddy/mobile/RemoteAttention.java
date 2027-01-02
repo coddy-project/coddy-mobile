@@ -22,6 +22,7 @@ final class RemoteAttention {
         private final String token;
         final String route;
         final TurnOwnership monitoring = new TurnOwnership();
+        boolean startFailed;
 
         private Source(String origin, String token) {
             this(origin, token, null);
@@ -76,7 +77,11 @@ final class RemoteAttention {
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("Accept", "application/json");
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2 * TIMEOUT_MS);
-            if (source != selected || conn.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+            if (source != selected) return null;
+            int code = conn.getResponseCode();
+            if (source != selected) return null;
+            if (code == 404 || code == 405 || code == 501) throw new UnsupportedOperationException();
+            if (code != HttpURLConnection.HTTP_OK) return null;
             try (InputStream input = conn.getInputStream()) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buffer = new byte[256];
@@ -89,6 +94,8 @@ final class RemoteAttention {
                 return source == selected && System.nanoTime() < deadline
                         ? new String(out.toByteArray(), StandardCharsets.UTF_8) : null;
             }
+        } catch (UnsupportedOperationException unsupported) {
+            throw unsupported;
         } catch (IOException | RuntimeException unavailable) {
             return null;
         } finally {
